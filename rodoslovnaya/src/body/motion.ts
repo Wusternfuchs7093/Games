@@ -15,12 +15,15 @@ export interface Motion {
   speed: number;
   /** Radians per second. */
   turn: number;
+  /** Speed of tilting up or down, radians per second. */
+  tilt?: number;
 }
 
 /** Position and rotation of every bone in creature space. */
 export interface Pose {
   pos: Vector3[];
   rot: Quaternion[];
+  scale: Vector3[];
 }
 
 const N = MESH.spineBones;
@@ -107,6 +110,7 @@ export interface Rig {
 const emptyPose = (body: BodyData): Pose => ({
   pos: Array.from({ length: BONES.count }, (_, i) => new Vector3(...body.rest[i]!)),
   rot: Array.from({ length: BONES.count }, () => new Quaternion()),
+  scale: Array.from({ length: BONES.count }, () => new Vector3(1, 1, 1)),
 });
 
 /** Swimming: a wave runs along the whole spine and grows towards the tail. */
@@ -116,6 +120,7 @@ export class SwimRig implements Rig {
   private phase = 0;
   private amp: number = SWIM.idleAmplitude;
   private bend = 0;
+  private arch = 0;
   private speed = 0;
 
   constructor(private readonly body: BodyData) {
@@ -129,6 +134,7 @@ export class SwimRig implements Rig {
     const drive = clamp(this.speed / 3, 0, 1);
     this.amp = damp(this.amp, lerp(SWIM.idleAmplitude, SWIM.amplitude, smooth(0, 0.7, drive)), 5, dt);
     this.bend = damp(this.bend, clamp(m.turn / 2, -1, 1), 5, dt);
+    this.arch = damp(this.arch, clamp((m.tilt ?? 0) / 2, -1, 1), 5, dt);
     const f = Math.min(SWIM.maxFrequency, SWIM.idleFrequency + (SWIM.frequencyPerSpeed * this.speed) / L);
     this.phase = (this.phase + f * dt * Math.PI * 2) % (Math.PI * 2000);
 
@@ -141,8 +147,9 @@ export class SwimRig implements Rig {
       // The tail trails behind the turn, the head leads it.
       c.yaw[i] = this.amp * env * Math.sin(this.phase - SWIM.phaseSpan * t) * (i >= N - 1 ? 1.25 : 1)
         - this.bend * SWIM.turnBend * (Math.min(t, 1.2) - 0.3);
+      c.pitch[i]! -= this.arch * 0.8 * (Math.min(t, 1.2) - 0.3);
     }
-    const bob = 0.02 * Math.sin(this.phase * 0.31);
+    const bob = 0.035 * Math.sin(this.phase * 0.31);
     c.solve(this.pose, 3, this.body.rest[3]![1] + bob);
 
     for (const fin of this.body.fins) {
@@ -150,7 +157,7 @@ export class SwimRig implements Rig {
       const q = this.pose.rot[root]!;
       follow(this.body, this.pose, fin.t, fin.root, this.pose.pos[root]!, q);
       const w = this.phase * 0.5 - fin.pair * 1.1;
-      const reach = 0.34 - 0.16 * drive;
+      const reach = 0.5 - 0.24 * drive;
       // Around the long axis: up and down strokes. Around the side axis: feathering.
       const flap = reach * Math.sin(w) + 0.18 * this.bend * fin.side;
       const sweep = 0.2 * Math.cos(w) + 0.35 * drive;

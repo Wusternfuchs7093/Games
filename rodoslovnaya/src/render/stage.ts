@@ -1,13 +1,14 @@
 import {
   BackSide, BufferAttribute, BufferGeometry, Color, ConeGeometry, DirectionalLight, DodecahedronGeometry, Fog,
-  Group, HemisphereLight, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PCFShadowMap,
-  PerspectiveCamera, Points, PointsMaterial, Quaternion, Scene, SphereGeometry, SRGBColorSpace, Vector3, WebGLRenderer,
+  Group, HemisphereLight, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  PerspectiveCamera, Points, PointsMaterial, Quaternion, Scene, SphereGeometry, Vector3, type WebGLRenderer,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { damp, lerp, smooth } from '../core/math';
 import { noise3, Rng } from '../core/rng';
 import type { Form } from '../genome/types';
-import { nightUniform } from './creature';
+import { getClay, nightUniform } from './creature';
+import { disposeTree } from './renderer';
 
 interface Mood { top: number; low: number; fog: number; sky: number; ground: number; sun: number; sunPower: number; fill: number }
 const MOODS: Record<Form, { day: Mood; night: Mood }> = {
@@ -25,7 +26,6 @@ const REACH = 34;
 
 /** Renderer, light and a small piece of planet Omma for the editor and test runs. */
 export class Stage {
-  readonly renderer: WebGLRenderer;
   readonly scene = new Scene();
   readonly camera = new PerspectiveCamera(38, 1, 0.1, 80);
   form: Form = 'water';
@@ -39,11 +39,7 @@ export class Stage {
   private nightGoal = 0;
   private time = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.outputColorSpace = SRGBColorSpace;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = PCFShadowMap;
+  constructor(readonly renderer: WebGLRenderer) {
     this.scene.fog = this.fog;
 
     this.sun.castShadow = true;
@@ -53,6 +49,7 @@ export class Stage {
     cam.right = cam.top = 3.5;
     cam.near = 1;
     cam.far = 20;
+    cam.updateProjectionMatrix();
     this.sun.shadow.normalBias = 0.03;
     this.sun.shadow.radius = 3;
     this.scene.add(this.sun, this.sun.target, this.hemi);
@@ -102,6 +99,11 @@ export class Stage {
     this.motes.position.set(Math.round(focus.x / 6) * 6, 0.25 * Math.sin(this.time * 0.3), Math.round(focus.z / 6) * 6);
     this.motes.rotation.y = this.time * 0.01;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  dispose(): void {
+    disposeTree(this.scene, new Set([getClay()]));
+    this.sun.dispose();
   }
 
   private applyMood(): void {

@@ -2,6 +2,9 @@ import {
   Bone, BufferAttribute, BufferGeometry, Group, Matrix4, MeshStandardMaterial, Skeleton, Quaternion, SkinnedMesh, Sphere, Vector3,
 } from 'three';
 import { follow, makeRig, type Motion, type Rig } from '../body/motion';
+import { Face } from '../body/face';
+import { ACTING } from '../config/face';
+import { Spring } from '../core/spring';
 import { BONES, sculpt, type BodyData } from '../body/sculpt';
 import type { Form, Genome } from '../genome/types';
 
@@ -13,7 +16,7 @@ let clayMaterial: MeshStandardMaterial | null = null;
 /** Matte clay with fine finger marks. One material serves every creature. */
 export function getClay(): MeshStandardMaterial {
   if (clayMaterial) return clayMaterial;
-  const m = new MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+  const m = new MeshStandardMaterial({ vertexColors: true, roughness: 0.58, metalness: 0 });
   m.onBeforeCompile = (s) => {
     s.uniforms['uNight'] = nightUniform;
     s.vertexShader = s.vertexShader
@@ -34,7 +37,7 @@ export function getClay(): MeshStandardMaterial {
         {
           float near = 1.0 - smoothstep(6.0, 14.0, length(vViewPosition));
           if (near > 0.0) {
-            float h = clayNoise(vRest * 7.0) * 0.014 + clayNoise(vRest * vec3(21.0, 18.0, 16.0)) * 0.003;
+            float h = clayNoise(vRest * 7.0) * 0.009 + clayNoise(vRest * vec3(21.0, 18.0, 16.0)) * 0.0015;
             vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
             vec3 r1 = cross(dy, normal), r2 = cross(normal, dx);
             float det = dot(dx, r1);
@@ -42,7 +45,7 @@ export function getClay(): MeshStandardMaterial {
             normal = normalize(abs(det) * normal - near * g);
           }
         }`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vGlow * (0.12 + 0.95 * uNight);');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vGlow * (0.12 + 0.95 * uNight);\n{ float rim = pow(1.0 - saturate(dot(normalize(vViewPosition), normal)), 3.0); totalEmissiveRadiance += (diffuseColor.rgb * 0.55 + 0.08) * rim * (1.0 - 0.6 * uNight); }');
   };
   clayMaterial = m;
   return m;
@@ -65,6 +68,9 @@ export class Creature {
   readonly root = new Group();
   readonly body: BodyData;
   readonly rig: Rig;
+  readonly face: Face;
+  /** Positive is long and thin, negative is short and fat. */
+  readonly stretch = new Spring(0, ACTING.stretchSpring[0], ACTING.stretchSpring[1]);
   readonly motion: Motion = { x: 0, y: 0, z: 0, heading: 0, speed: 0, turn: 0 };
   private readonly bones: Bone[] = [];
   private readonly skeleton: Skeleton;
@@ -72,10 +78,12 @@ export class Creature {
   private readonly far: SkinnedMesh | null;
   /** Rotation of the whole body, for diving. */
   pitch = 0;
+  roll = 0;
 
-  constructor(genome: Genome, form: Form, options: { lod?: boolean; ground?: (x: number, z: number) => number } = {}) {
+  constructor(genome: Genome, form: Form, private readonly options: { lod?: boolean; ground?: (x: number, z: number) => number; size?: number } = {}) {
     this.body = sculpt(genome, { form, detail: 'near' });
     this.rig = makeRig(this.body, options.ground);
+    this.face = new Face(this.body, genome.seed);
     const inverses: Matrix4[] = [];
     for (let i = 0; i < BONES.count; i++) {
       const b = new Bone(), r = this.body.rest[i]!;
@@ -109,14 +117,18 @@ export class Creature {
 
   update(dt: number): void {
     this.rig.update(dt, this.motion);
-    const { pos, rot } = this.rig.pose;
+    this.face.update(dt, this.rig.pose);
+    const { pos, rot, scale } = this.rig.pose;
     for (let i = 0; i < this.bones.length; i++) {
       this.bones[i]!.position.copy(pos[i]!);
       this.bones[i]!.quaternion.copy(rot[i]!);
+      this.bones[i]!.scale.copy(scale[i]!);
     }
     const m = this.motion;
     this.root.position.set(m.x, m.y, m.z);
-    this.root.rotation.set(-this.pitch, m.heading, 0, 'YXZ');
+    this.root.rotation.set(-this.pitch, m.heading, this.roll, 'YXZ');
+    const s = Math.max(-0.35, Math.min(0.45, this.stretch.update(dt))), k = this.options.size ?? 1;
+    this.root.scale.set(k * (1 - s * 0.55), k * (1 - s * 0.55), k * (1 + s));
   }
 
   /** World position of a point of the unposed body that sits at `t` along the spine. */

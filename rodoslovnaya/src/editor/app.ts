@@ -1,19 +1,19 @@
-import { Vector3 } from 'three';
+import { Vector3, type WebGLRenderer } from 'three';
 import { steer } from '../body/drive';
-import { EDITOR } from '../config/editor';
 import { BODY } from '../config/body';
 import type { PartKind } from '../config/parts';
 import { clamp } from '../core/math';
-import { cloneGenome, defaultGenome } from '../genome/genome';
+import { cloneGenome } from '../genome/genome';
 import { computeStats } from '../genome/stats';
-import type { Form } from '../genome/types';
-import { Stick } from '../input/controls';
+import type { Form, Genome } from '../genome/types';
+import { Keys, Stick } from '../input/controls';
 import { Orbit } from '../input/orbit';
 import { Creature } from '../render/creature';
 import { Parade } from '../render/parade';
 import { Stage } from '../render/stage';
 import { drawThumbs } from '../render/thumbs';
-import { saveEditor, SAVE_VERSION, type EditorSave } from '../save/db';
+import type { EditorVisit } from '../save/db';
+import type { Lineage } from '../stages/stage';
 import { el, swallowClicks } from '../ui/dom';
 import { ICONS } from '../ui/icons';
 import { Panel, type Tab } from '../ui/panel';
@@ -32,28 +32,47 @@ const TAP = 7;
 const FINGER_LIFT = 38;
 const v1 = new Vector3(), v2 = new Vector3(), v3 = new Vector3();
 
+export interface EditorStart {
+  lineage: Lineage;
+  /** Unfinished work from an earlier visit. */
+  visit: EditorVisit | null;
+  /** The fish has not been in the ocean yet. */
+  first: boolean;
+}
+
+export interface EditorHooks {
+  save(visit: EditorVisit): void;
+  /** A new generation goes out with this body and the DNA that is left. */
+  done(genome: Genome, dna: number): void;
+}
+
+let thumbs: ReturnType<typeof drawThumbs> | null = null;
+
 /** The nest: a stage with the creature, finger gestures and the panel. */
 export class EditorApp {
-  private readonly canvas = el('canvas', { id: 'view' });
+  private readonly canvas = el('div', { id: 'view' });
+  private readonly stop = new AbortController();
+  private readonly watcher: ResizeObserver;
+  private raf = 0;
   private readonly dots = el('div', { class: 'dots' });
   private readonly hint = el('div', { class: 'hint', role: 'status' });
   private readonly toastBox = el('div', { class: 'toast', role: 'alert' });
   private readonly fps = el('div', { class: 'fps' });
-  private readonly stick = new Stick();
+  private readonly stick = new Stick(new Keys(this.stop.signal));
   private readonly stage: Stage;
   private readonly panel: Panel;
   private readonly orbit = new Orbit();
   private readonly box: HTMLElement;
   private readonly buttons: Record<'undo' | 'redo' | 'random' | 'night' | 'form' | 'test' | 'parade' | 'back', HTMLButtonElement>;
 
-  private session: EditorSession;
+  private readonly session: EditorSession;
   private creature!: Creature;
   private parade: Parade | null = null;
   private mode: Mode = 'edit';
   private tab: Tab = 'body';
   private form: Form;
   private night = false;
-  private generation: number;
+  private readonly generation: number;
   private selected: number | null = null;
   private vertebra = 1;
   private dirty = false;
@@ -70,10 +89,15 @@ export class EditorApp {
   private last = 0;
   private frames = { n: 0, t: 0 };
 
-  constructor(private readonly root: HTMLElement, save: EditorSave | null) {
-    this.session = new EditorSession(save?.genome ?? defaultGenome(), EDITOR.startDna, save?.baseline);
-    this.form = save?.form ?? 'water';
-    this.generation = save?.generation ?? 1;
+  constructor(private readonly root: HTMLElement, renderer: WebGLRenderer, start: EditorStart, private readonly hooks: EditorHooks) {
+    const { lineage, visit } = start;
+    this.session = new EditorSession(visit?.genome ?? lineage.genome, lineage.dna, lineage.genome);
+    // An old save can hold a body that is too expensive now.
+    if (this.session.dna < 0) this.session = new EditorSession(lineage.genome, lineage.dna);
+    this.form = visit?.form ?? 'water';
+    this.generation = lineage.generation;
+    root.className = '';
+    thumbs ??= drawThumbs(renderer, 0xe4cda3);
 
     const tool = (id: string, icon: string, label: string, act: () => void, cls = '', word = '') => el('button', {
       type: 'button', id, class: `tool ${cls}`, 'aria-label': label, title: label, onpress: act,
@@ -92,9 +116,9 @@ export class EditorApp {
     const b = this.buttons;
     const tools = el('div', { class: 'tools' }, b.undo, b.redo, b.random, b.night, b.form, el('span', { class: 'gap' }), b.parade, b.test, b.back);
     this.stick.root.classList.add('away-only');
-    this.box = el('main', { class: 'stage' }, this.canvas, this.dots);
+    this.box = el('main', { class: 'stage' }, renderer.domElement, this.canvas, this.dots);
 
-    this.stage = new Stage(this.canvas);
+    this.stage = new Stage(renderer);
     this.stage.setForm(this.form);
     this.panel = new Panel({
       tab: (t) => { this.tab = t; this.selected = null; this.showHint(HINTS[t]); this.stale = true; },
@@ -111,31 +135,47 @@ export class EditorApp {
       begin: () => this.session.begin(),
       commit: () => { this.session.commit(); this.touch(); },
       finish: () => this.finish(),
-    }, drawThumbs(this.stage.renderer, 0xe4cda3));
+    }, thumbs, start.first ? T.go : T.done(this.generation + 1));
     this.box.append(this.panel.stats, tools, this.hint, this.toastBox, this.stick.root, this.fps);
     this.root.replaceChildren(this.box, this.panel.root);
 
     this.bindCanvas();
     this.rebuild();
-    new ResizeObserver(() => this.resize()).observe(this.box);
+    this.watcher = new ResizeObserver(() => this.resize());
+    this.watcher.observe(this.box);
     this.resize();
     this.showHint(HINTS.body);
-    window.addEventListener('keydown', (e) => this.key(e));
-    window.addEventListener('pointermove', (e) => this.cardMove(e));
-    window.addEventListener('pointerup', (e) => this.cardUp(e, true));
-    window.addEventListener('pointercancel', (e) => this.cardUp(e, false));
+    const { signal } = this.stop;
+    window.addEventListener('keydown', (e) => this.key(e), { signal });
+    window.addEventListener('pointermove', (e) => this.cardMove(e), { signal });
+    window.addEventListener('pointerup', (e) => this.cardUp(e, true), { signal });
+    window.addEventListener('pointercancel', (e) => this.cardUp(e, false), { signal });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.save();
       this.last = 0;
-    });
-    window.addEventListener('pagehide', () => this.save());
-    requestAnimationFrame((t) => this.frame(t));
+    }, { signal });
+    window.addEventListener('pagehide', () => this.save(), { signal });
+    this.raf = requestAnimationFrame((t) => this.frame(t));
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.raf);
+    clearTimeout(this.toastTimer);
+    clearTimeout(this.hintTimer);
+    this.stop.abort();
+    this.watcher.disconnect();
+    this.carry?.ghost?.remove();
+    this.parade?.dispose();
+    this.creature.dispose();
+    this.stage.dispose();
+    this.box.remove();
+    this.panel.root.remove();
   }
 
   /** Read by the end-to-end checks. */
   get state() {
     const { genome, dna, complexity, canUndo } = this.session;
-    return { genome: cloneGenome(genome), dna, complexity, canUndo, mode: this.mode, form: this.form, selected: this.selected, generation: this.generation, motion: { ...this.creature.motion }, calls: this.stage.renderer.info.render.calls };
+    return { place: 'editor', genome: cloneGenome(genome), dna, complexity, canUndo, mode: this.mode, form: this.form, selected: this.selected, generation: this.generation, motion: { ...this.creature.motion }, calls: this.stage.renderer.info.render.calls };
   }
 
   /** Screen position of a part or a vertebra, for the end-to-end checks. */
@@ -178,12 +218,7 @@ export class EditorApp {
   }
 
   private finish(): void {
-    this.generation++;
-    this.session = new EditorSession(this.session.genome, EDITOR.startDna);
-    this.selected = null;
-    this.toast(T.doneToast, 3200);
-    this.touch();
-    this.save();
+    this.hooks.done(cloneGenome(this.session.genome), this.session.dna);
   }
 
   private setForm(form: Form): void {
@@ -243,7 +278,7 @@ export class EditorApp {
   // ---- Frame ------------------------------------------------------------------------------------
 
   private frame(now: number): void {
-    requestAnimationFrame((t) => this.frame(t));
+    this.raf = requestAnimationFrame((t) => this.frame(t));
     const raw = this.last ? (now - this.last) / 1000 : 0.016;
     this.last = now;
     const dt = Math.min(0.05, raw);
@@ -305,15 +340,13 @@ export class EditorApp {
     b.form.querySelector('svg')!.outerHTML = land ? ICONS.water : ICONS.land;
     b.form.title = land ? T.water : T.land;
     b.form.setAttribute('aria-label', b.form.title);
-    this.panel.refresh({ session: this.session, tab: this.tab, form: this.form, selected: this.selected, vertebra: this.vertebra, generation: this.generation });
+    this.panel.refresh({ session: this.session, tab: this.tab, form: this.form, selected: this.selected, vertebra: this.vertebra });
   }
 
   private save(now = performance.now()): void {
     this.changed = false;
     this.lastSave = now;
-    void saveEditor({
-      version: SAVE_VERSION, genome: this.session.genome, baseline: this.session.baseline, generation: this.generation, form: this.form,
-    });
+    this.hooks.save({ genome: cloneGenome(this.session.genome), form: this.form });
   }
 
   private resize(): void {

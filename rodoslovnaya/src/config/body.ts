@@ -32,12 +32,12 @@ export const SWIM = {
   frequencyPerSpeed: 0.75,
   maxFrequency: 3.2,
   /** Phase shift from nose to tail, radians. */
-  phaseSpan: 4.6,
+  phaseSpan: 4.3,
   /** Turn of the tail segment, radians. */
-  idleAmplitude: 0.1,
-  amplitude: 0.42,
+  idleAmplitude: 0.17,
+  amplitude: 0.56,
   /** How far the body bends into a turn, radians over the whole spine. */
-  turnBend: 0.95,
+  turnBend: 1.25,
 } as const;
 
 export const WALK = {

@@ -1,6 +1,6 @@
-import { expect, test, type CDPSession, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { Fingers, type Point } from './fingers';
 
-interface Point { x: number; y: number }
 interface State {
   genome: { spine: { z: number; y: number; r: number }[]; parts: { uid: number; kind: string; t: number; a: number }[] };
   dna: number; canUndo: boolean; mode: string; form: string; selected: number | null; generation: number; calls: number;
@@ -10,19 +10,6 @@ interface State {
 const state = (p: Page) => p.evaluate(() => (window as never as { rodoslovnaya: { state: unknown } }).rodoslovnaya.state) as Promise<State>;
 const locate = (p: Page, what: object) =>
   p.evaluate((w) => (window as never as { rodoslovnaya: { locate(w: object): Point } }).rodoslovnaya.locate(w), what);
-
-/** Real touches, several fingers at once. */
-class Fingers {
-  constructor(private readonly cdp: CDPSession) {}
-  send(type: 'touchStart' | 'touchMove' | 'touchEnd', points: Point[]) {
-    return this.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((q, id) => ({ ...q, id })) });
-  }
-  async drag(from: Point, to: Point, steps = 8) {
-    await this.send('touchStart', [from]);
-    for (let i = 1; i <= steps; i++) await this.send('touchMove', [{ x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps }]);
-    await this.send('touchEnd', []);
-  }
-}
 
 let errors: string[] = [];
 let touch: Fingers;
@@ -88,13 +75,14 @@ test('a finger drags a vertebra and undo takes one step back', async ({ page }) 
 test('a card is dragged onto the body, moved and thrown away', async ({ page }) => {
   await page.tap('#tab-fight');
   await page.waitForTimeout(80);
+  const { dna } = await state(page);
   const card = await centre(page, '#part-spikes');
   const body = await locate(page, { vertebra: 2 });
   await touch.drag(card, { x: body.x, y: body.y + 38 });
   let s = await state(page);
   const spikes = s.genome.parts.find((p) => p.kind === 'spikes')!;
   expect(spikes).toBeDefined();
-  expect(s.dna).toBe(365);
+  expect(s.dna).toBe(dna - 35);
   await page.waitForTimeout(150);
 
   const from = await locate(page, { part: spikes.uid });
@@ -107,7 +95,7 @@ test('a card is dragged onto the body, moved and thrown away', async ({ page }) 
   await touch.drag(await locate(page, { part: spikes.uid }), { x: 20, y: 150 });
   s = await state(page);
   expect(s.genome.parts.some((p) => p.kind === 'spikes')).toBe(false);
-  expect(s.dna).toBe(400);
+  expect(s.dna).toBe(dna);
   await page.tap('#undo');
   await expect.poll(async () => (await state(page)).genome.parts.some((p) => p.kind === 'spikes')).toBe(true);
 });
@@ -147,20 +135,18 @@ test('two thumbs steer and look around at once', async ({ page }) => {
   await expect.poll(async () => (await state(page)).mode).toBe('edit');
 });
 
-test('the body survives a reload', async ({ page }) => {
+test('unfinished work in the nest survives a reload', async ({ page }) => {
   await page.tap('#random');
   await page.tap('#form');
-  await page.tap('#finish');
-  await expect.poll(async () => (await state(page)).generation).toBe(2);
   const s = await state(page);
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(3200);
   await page.reload();
   await page.waitForSelector('#finish');
   await page.waitForTimeout(200);
   const again = await state(page);
   expect(again.genome).toEqual(s.genome);
   expect(again.form).toBe('land');
-  expect(again.generation).toBe(2);
+  expect(again.dna).toBe(s.dna);
 });
 
 test('a parade of 50 bodies stays within 150 draw calls', async ({ page }, info) => {

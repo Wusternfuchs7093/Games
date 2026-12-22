@@ -37,7 +37,6 @@ export interface PanelState {
   form: Form;
   selected: number | null;
   vertebra: number;
-  generation: number;
 }
 
 const num = (v: number, d = 1) => v.toLocaleString('ru-RU', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -56,8 +55,8 @@ export class Panel {
   private shown = '';
   private sync: ((s: PanelState) => void)[] = [];
 
-  constructor(private readonly act: PanelActions, private readonly thumbs: Map<PartKind, HTMLCanvasElement>) {
-    this.done = el('button', { type: 'button', id: 'finish', class: 'primary', onpress: () => act.finish() });
+  constructor(private readonly act: PanelActions, private readonly thumbs: Map<PartKind, HTMLCanvasElement>, finish: string) {
+    this.done = el('button', { type: 'button', id: 'finish', class: 'primary', text: finish, onpress: () => act.finish() });
     const strip = el('nav', { class: 'tabs' });
     for (const t of Object.keys(TABS) as Tab[]) {
       const b = el('button', { type: 'button', id: `tab-${t}`, 'aria-label': TABS[t], title: TABS[t], html: ICONS[t], onpress: () => act.tab(t) });
@@ -78,7 +77,6 @@ export class Panel {
     this.dna.textContent = String(s.session.dna);
     this.load.textContent = `${s.session.complexity} / ${PART_RULES.complexityLimit}`;
     this.bar.style.width = `${(s.session.complexity / PART_RULES.complexityLimit) * 100}%`;
-    this.done.textContent = T.done(s.generation);
     const part = s.session.part(s.selected);
     // Rebuild the content only when another screen is needed, so that sliders survive a gesture.
     const key = part ? `part-${part.uid}` : s.tab;

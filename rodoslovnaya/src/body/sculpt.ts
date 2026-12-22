@@ -13,8 +13,13 @@ export const BONES = {
   spine: 0,
   tail: MESH.spineBones,
   limb: MESH.spineBones + MESH.tailBones,
-  count: MESH.spineBones + MESH.tailBones + 3 * 2 * 3,
+  /** Eyeball, pupil, upper and lower lid of up to four eyes. */
+  eye: MESH.spineBones + MESH.tailBones + 18,
+  /** Lips and two side jaws. */
+  mouth: MESH.spineBones + MESH.tailBones + 18 + 16,
+  count: MESH.spineBones + MESH.tailBones + 18 + 16 + 3,
 } as const;
+export const eyeBone = (index: number, joint: number): number => BONES.eye + index * 4 + joint;
 export const limbBone = (pair: number, side: 1 | -1, joint: number): number =>
   BONES.limb + (pair * 2 + (side === 1 ? 0 : 1)) * 3 + joint;
 
@@ -24,6 +29,27 @@ export interface FinPlan {
   t: number;
   root: V3;
   tip: V3;
+}
+
+export interface EyePlan {
+  index: number;
+  side: 1 | -1;
+  t: number;
+  r: number;
+  c: V3;
+  /** Line of sight, sideways and up axes at rest. */
+  look: V3;
+  x: V3;
+  y: V3;
+}
+
+export interface MouthPlan {
+  t: number;
+  p: V3;
+  /** Axis around which the side jaws open. */
+  up: V3;
+  sign: number;
+  jaws: V3[];
 }
 
 /** Everything needed to draw and move one creature, without any graphics library. */
@@ -41,6 +67,8 @@ export interface BodyData {
   rest: V3[];
   stance: Stance;
   fins: FinPlan[];
+  eyes: EyePlan[];
+  mouth: MouthPlan | null;
   hasTail: boolean;
   /** Centre and radius of every part, for picking and labels. */
   anchors: Map<number, { p: V3; r: number; t: number; side: V3 }[]>;
@@ -57,6 +85,11 @@ export interface SculptOptions {
 const srgb = (hex: number): Rgb => {
   const f = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   return [f(((hex >> 16) & 255) / 255), f(((hex >> 8) & 255) / 255), f((hex & 255) / 255)];
+};
+/** Livelier than plain clay: colours are pushed away from grey. */
+const vivid = (hex: number): Rgb => {
+  const c = srgb(hex), l = 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
+  return [clamp(l + (c[0] - l) * 1.35, 0.01, 1), clamp(l + (c[1] - l) * 1.35, 0.01, 1), clamp(l + (c[2] - l) * 1.35, 0.01, 1)];
 };
 const mix = (a: Rgb, b: Rgb, k: number): Rgb => [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)];
 const shade = (a: Rgb, k: number): Rgb => [clamp(a[0] * k, 0, 1), clamp(a[1] * k, 0, 1), clamp(a[2] * k, 0, 1)];
@@ -89,7 +122,7 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
   /** Picks a segment count for the current level of detail. */
   const n = (fine: number, rough: number) => (near ? Math.round(lerp(rough, fine, quality)) : rough);
 
-  const base = srgb(g.skin.base), accent = srgb(g.skin.accent), glowRgb = srgb(g.skin.glow);
+  const base = vivid(g.skin.base), accent = vivid(g.skin.accent), glowRgb = srgb(g.skin.glow);
   const gp = g.skin.glowPower;
   const has = (k: PartGene['kind']) => g.parts.find((p) => p.kind === k);
   const show = (p: PartGene | undefined) => opt.only === undefined || p?.uid === opt.only;
@@ -154,7 +187,7 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
     }
     if (muscle) c = mix(c, shade(accent, 0.8), smooth(0.02, 0.06, swell(t)) * 0.7);
     if (light) glow = Math.max(glow, flank);
-    return { c: mix(c, glowRgb, glow * gp * 0.45), g: glow * gp };
+    return { c: mix(c, glowRgb, Math.max(0, glow - flank * 0.7) * gp * 0.4), g: glow * gp };
   };
 
   if (opt.only === undefined) {
@@ -171,7 +204,8 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
   }
 
   // ---- Parts ------------------------------------------------------------------------------------
-  interface Frame { o: V3; n: V3; f: V3; s: V3; bind: Bind; r: number }
+  interface Frame { o: V3; n: V3; f: V3; s: V3; bind: Bind; r: number; t: number }
+  let mouth: MouthPlan | null = null;
   /** Local axes of a place on the skin: n outwards, f to the nose, s sideways. */
   const frame = (p: PartGene, t = p.t, a = p.a): Frame => {
     const ax = shape.axis(t);
@@ -179,7 +213,7 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
     let f = unit(add([0, -ax.ty, -ax.tz], nn, ax.ty * nn[1] + ax.tz * nn[2]));
     if (Math.abs(dot(f, nn)) > 0.5) f = [0, 1, 0];
     f = turn(f, nn, p.tilt);
-    return { o: shape.point(t, a), n: nn, f, s: cross(nn, f), bind: bindAt(t), r: (ax.h + ax.w) / 2 };
+    return { o: shape.point(t, a), n: nn, f, s: cross(nn, f), bind: bindAt(t), r: (ax.h + ax.w) / 2, t };
   };
   const lvl = (p: PartGene) => p.size * (1 + 0.12 * (p.level - 1));
   const anchor = (p: PartGene, at: V3, r: number, t = p.t) => {
@@ -237,18 +271,80 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
     clay.sheet(rows, (i) => mids[i]!, paint, bind);
   };
 
+  /** Fin spread like a fan: rays run from the root and the edge is scalloped between them. */
+  const fan = (
+    root: V3, out: V3, chord: V3, len: number, width: number, thick: number, rays: number,
+    reach: (x: number) => number, bind: Bind | ((u: number) => Bind),
+  ) => {
+    const k = n(5, 2), half = near ? Math.max(4, Math.round(rays * 2 * (0.4 + 0.6 * quality))) : 2, sides = half * 2;
+    const nn = unit(cross(out, chord));
+    const rows: V3[][] = [], mids: V3[] = [];
+    const across = (j: number) => (j <= half ? 1 - (2 * j) / half : -1 + (2 * (j - half)) / half);
+    for (let i = 0; i <= k; i++) {
+      const u = i / k, spread = lerp(0.26, 1, u ** 0.85);
+      mids.push(add(root, out, len * u * 0.9));
+      rows.push(Array.from({ length: sides }, (_, j): V3 => {
+        const x = across(j), front = j > 0 && j < half ? 1 : j > half ? -1 : 0;
+        const ray = Math.cos(x * Math.PI * rays);
+        const l = len * u * reach(x) * (near ? 1 + 0.075 * ray * smooth(0.4, 1, u) : 1);
+        const w = width * x * spread;
+        return add(add(add(root, out, l), chord, w), nn, front * thick * (1 - 0.88 * u) * (near ? 0.75 + 0.45 * ray : 1));
+      }));
+    }
+    clay.sheet(rows, (i) => mids[i]!, (u, v) => {
+      const x = across(Math.round(v * sides));
+      const ray = near ? 0.5 + 0.5 * Math.cos(x * Math.PI * rays) : 0.5;
+      const c = mix(mix(base, accent, smooth(0.05, 0.55, u)), mix(accent, glowRgb, 0.55), smooth(0.72, 1, u) * 0.8);
+      return { c: shade(c, 0.78 + 0.32 * ray), g: smooth(0.55, 1, u) * gp * (0.25 + 0.6 * ray) };
+    }, bind);
+  };
+
+  // ---- Eyes: white, iris, pupil and two lids, each on its own bone ----------------------------------
+  const eyes: EyePlan[] = [];
+  for (let i = BONES.eye; i < BONES.count; i++) rest[i] = [0, 0, 0];
+  const drawEye = (p: PartGene, r: number, visible: boolean): V3 => {
+    const f = frame(p);
+    const look = unit(add(add(f.n, f.f, 0.62), [0, 0.02, 0]));
+    const c = add(f.o, f.n, r * 0.4);
+    const ex = unit(cross(look, [0, 1, 0.01])), ey = cross(ex, look);
+    const fit = (v: V3, s: number): V3 => [v[0] * s, v[1], v[2]];
+    for (const side of isPaired(p) ? ([1, -1] as const) : ([1] as const)) {
+      if (eyes.length >= 4) break;
+      const e: EyePlan = { index: eyes.length, side, t: p.t, r, c: fit(c, side), look: fit(look, side), x: ex, y: ey };
+      e.x = unit(cross(e.look, [0, 1, 0.01]));
+      e.y = cross(e.x, e.look);
+      eyes.push(e);
+      const b = (j: number): Bind => [eyeBone(e.index, j), eyeBone(e.index, j), 0];
+      for (const j of [0, 2, 3]) rest[eyeBone(e.index, j)] = e.c;
+      rest[eyeBone(e.index, 1)] = add(e.c, e.look, r * 0.98);
+      if (!visible) continue;
+      const disc = (out: number, w: number, h: number, depth: number, rows: number, sides: number, paint: Paint, bone: number, dx = 0, dy = 0) =>
+        clay.blob(add(add(add(e.c, e.look, r * out), e.x, r * dx), e.y, r * dy), scale(e.x, r * w), scale(e.y, r * h), scale(e.look, r * depth), rows, sides, paint, b(bone));
+      disc(0, 1, 1, 1, n(8, 2), n(13, 5), flat(EYE_WHITE), 0);
+      if (near) disc(0.72, 0.76, 0.76, 0.28, 4, 13, flat(mix(glowRgb, srgb(0xffb020), 0.4), 0.3 * gp), 0);
+      disc(0.9, 0.6, 0.66, near ? 0.2 : 0.3, n(4, 2), n(12, 4), flat(DARK), 1);
+      if (near) {
+        disc(1.08, 0.15, 0.17, 0.07, 3, 7, flat(EYE_WHITE, 0.4), 1, -0.16 * side, 0.2);
+        disc(1.07, 0.07, 0.07, 0.05, 3, 5, flat(EYE_WHITE, 0.3), 1, 0.16 * side, -0.18);
+      }
+      // Lids are half-shells; their edge stands 50 degrees above and below the line of sight.
+      for (const [joint, dir, color] of [[2, 1, shade(base, 0.82)], [3, -1, shade(base, 0.95)]] as const) {
+        if (!near && (joint === 3 || quality < 0.7)) continue;
+        const pole = turn(e.look, e.x, dir * (140 * Math.PI) / 180);
+        const py = cross(e.x, pole), m = n(5, 2), R = r * (joint === 2 ? 1.1 : 1.07);
+        clay.loft(Array.from({ length: m + 1 }, (_, i): Station => {
+          const q = (i / m) * 1.56, w = R * Math.max(0.001, Math.sin(q));
+          return { c: add(e.c, pole, R * Math.cos(q)), x: scale(e.x, w), y: scale(py, w) };
+        }), n(14, 5), (u) => ({ c: mix(color, shade(accent, 0.8), smooth(0.86, 1, u) * 0.7), g: 0 }), b(joint));
+      }
+    }
+    return c;
+  };
+
   if (opt.only === undefined && !has('bigEyes')) {
     // Every creature sees at least a little.
     const p: PartGene = { uid: -1, kind: 'bigEyes', level: 1, t: 0.13, a: 1.05, size: 1, tilt: 0, width: 1 };
-    const f = frame(p), r = 0.03 + 0.1 * f.r;
-    both(p, () => {
-      const c = add(f.o, f.n, r * 0.25);
-      clay.blob(c, scale(f.f, r), scale(f.s, r), scale(f.n, r), n(7, 2), n(10, 4), flat(DARK), f.bind);
-      if (near) {
-        const h = add(add(add(c, f.n, r * 0.8), f.f, r * 0.25), [0, 1, 0], r * 0.35);
-        clay.blob(h, [r * 0.25, 0, 0], [0, r * 0.25, 0], [0, 0, r * 0.25], 4, 6, flat(EYE_WHITE, 0.25), f.bind);
-      }
-    });
+    drawEye(p, 0.035 + 0.19 * frame(p).r, true);
   }
 
   const pairs = finPairs(g).slice(0, 3);
@@ -263,7 +359,7 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
   const end = shape.axis(1);
   const tailPart = has('tailFin') ?? has('flagellum');
   const tailLen = tailPart
-    ? lvl(tailPart) * (tailPart.kind === 'flagellum' ? 1.15 : land ? 0.75 : 0.42) * (0.6 + shape.length * 0.2)
+    ? lvl(tailPart) * (tailPart.kind === 'flagellum' ? 1.15 : land ? 0.75 : 0.6) * (0.6 + shape.length * 0.2)
     : 0.1;
   const back: V3 = [0, end.ty, end.tz];
   const tip = shape.point(1, 0);
@@ -334,12 +430,8 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
     if (!show(p)) return;
     both(p, () => {
       const side = clay.mirror ? -1 : 1;
-      leaf(root, out, chord, len * 1.12, width, 0.035 + 0.03 * p.size, (u) => [
-        -0.35 * u * u, 0.42 + 0.62 * Math.sin(Math.min(1, u * 1.15) * 2.3) - 0.5 * u ** 5,
-      ], (u, v) => ({
-        c: mix(shade(base, 0.95), shade(accent, 1), smooth(0.2, 0.75, u)),
-        g: smooth(0.72, 1, u) * gp * (0.5 + 0.5 * Math.cos(v * 40)) * 0.8,
-      }), (u) => [limbBone(pair, side as 1 | -1, 0), limbBone(pair, side as 1 | -1, 1), smooth(0.3, 0.75, u)]);
+      fan(root, out, chord, len * 1.15, width * 1.05, 0.045 + 0.02 * p.size, 4, (x) => 1 - 0.34 * x * x + 0.16 * x,
+        (u) => [limbBone(pair, side as 1 | -1, 0), limbBone(pair, side as 1 | -1, 1), smooth(0.3, 0.75, u)]);
     });
     anchor(p, mid, len * 0.45);
   };
@@ -352,28 +444,8 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
     const f = frame(p), k = lvl(p);
     switch (p.kind) {
       case 'bigEyes': {
-        const r = k * (0.055 + 0.24 * f.r);
-        const look = unit(add(add(f.n, f.f, 0.45), [0, 0.05, 0]));
-        const c = add(f.o, f.n, r * 0.42);
-        const x = unit(cross(look, [0, 1, 0.01])), y = cross(x, look);
-        both(p, () => {
-          clay.blob(c, scale(x, r), scale(y, r), scale(look, r), n(9, 3), n(14, 5), flat(EYE_WHITE), f.bind);
-          clay.blob(add(c, look, r * 0.7), scale(x, r * 0.64), scale(y, r * 0.64), scale(look, r * 0.36), n(6, 2), n(12, 4),
-            flat(mix(glowRgb, accent, 0.35), 0.35 * gp), f.bind);
-          if (near) {
-            clay.blob(add(c, look, r * 0.93), scale(x, r * 0.34), scale(y, r * 0.4), scale(look, r * 0.18), 5, 10, flat(DARK), f.bind);
-            clay.blob(add(add(add(c, look, r * 1.08), y, r * 0.24), x, r * 0.16), scale(x, r * 0.13), scale(y, r * 0.13), scale(look, r * 0.1), 4, 6, flat(EYE_WHITE, 0.3), f.bind);
-            // Heavy upper lid: a cap that covers the top and the back of the eye.
-            const lid = turn(look, x, 1.42);
-            const ly = cross(x, lid);
-            const m = n(6, 3);
-            clay.loft(Array.from({ length: m + 1 }, (_, i): Station => {
-              const q = (i / m) * 1.45, w = r * 1.1 * Math.max(0.001, Math.sin(q));
-              return { c: add(c, lid, r * 1.1 * Math.cos(q)), x: scale(x, w), y: scale(ly, w) };
-            }), n(14, 6), flat(shade(base, 0.86)), f.bind);
-          }
-        });
-        anchor(p, c, r * 1.1);
+        const r = k * (0.06 + 0.3 * f.r);
+        anchor(p, drawEye(p, r, true), r * 1.1);
         break;
       }
       case 'whiskers': {
@@ -398,12 +470,14 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
         break;
       }
       case 'simpleMouth': {
+        openMouth(f);
         const r = k * (0.05 + 0.3 * f.r);
         lips(f, r, 0.62, r * 0.17, shade(base, 0.72));
         anchor(p, f.o, r);
         break;
       }
       case 'herbivoreMouth': {
+        openMouth(f);
         const r = k * (0.055 + 0.32 * f.r);
         lips(f, r, 0.72, r * 0.36, mix(accent, FLESH, 0.45));
         if (near) {
@@ -416,6 +490,7 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
         break;
       }
       case 'predatorJaw': {
+        openMouth(f);
         const r = k * (0.06 + 0.36 * f.r);
         lips(f, r, 0.7, r * 0.16, shade(base, 0.55));
         if (near) {
@@ -429,6 +504,8 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
         for (const x of [-1, 1]) {
           const s = scale(f.s, x);
           const from = add(add(f.o, s, r * 0.95), f.f, -r * 0.15);
+          const jaw = BONES.mouth + 1 + mouth!.jaws.push(from) - 1;
+          rest[jaw] = from;
           const pts: V3[] = [], rs: number[] = [];
           const m = n(9, 2);
           for (let j = 0; j <= m; j++) {
@@ -436,7 +513,7 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
             pts.push(add(add(from, s, r * 0.55 * Math.sin(ang) - r * 0.6 * u), f.n, r * (0.15 + 1.25 * Math.sin(u * 1.55))));
             rs.push(Math.max(0.001, r * 0.24 * (1 - u ** 1.8)));
           }
-          clay.tube(pts, rs, n(8, 3), boneFade(), f.bind);
+          clay.tube(pts, rs, n(8, 3), boneFade(), [jaw, jaw, 0]);
         }
         anchor(p, add(f.o, f.n, r * 0.3), r * 1.2);
         break;
@@ -445,17 +522,10 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
         if (land) {
           drawTail(tailLen, 0.75 * tailRoot() * (0.7 + 0.3 * p.width), true, p);
         } else {
-          const w = tailLen * 0.42 * p.width, up: V3 = [0, -back[2], back[1]];
-          for (const s of [1, -1]) {
-            const dir = unit(add(back, up, s * (0.75 + 0.2 * p.tilt * s)));
-            const chord = unit(add(scale(back, -1), dir, dot(back, dir)));
-            leaf(add(tip, back, -0.05), dir, chord, tailLen * (s > 0 ? 1.25 : 1.05), w, 0.045, (u) => [
-              -0.25 * u, 0.42 + 0.45 * Math.sin(Math.min(1, u * 1.2) * 2.2) - 0.45 * u ** 4,
-            ], (u, v) => ({
-              c: mix(shade(base, 0.95), accent, smooth(0.15, 0.7, u)),
-              g: smooth(0.7, 1, u) * gp * (0.5 + 0.5 * Math.cos(v * 40)) * 0.8,
-            }), (u) => tailBind(0.1 + u * 0.75));
-          }
+          // One upright fan with longer upper and lower lobes.
+          const up = turn([0, -back[2], back[1]], [1, 0, 0], 0.35 * p.tilt);
+          fan(add(tip, back, -0.06), back, up, tailLen * 1.25, tailLen * (0.62 + 0.38 * p.width), 0.06, 7,
+            (x) => 0.7 + 0.42 * Math.abs(x) ** 1.7, (u) => tailBind(0.08 + u * 0.92));
         }
         anchor(p, add(tip, back, tailLen * 0.45), tailLen * 0.5, 0.99);
         break;
@@ -625,6 +695,14 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
     return Math.max(0.06, shape.axis(0.93).h);
   }
 
+  /** Everything drawn with this frame afterwards moves with the mouth bone. */
+  function openMouth(f: Frame): void {
+    rest[BONES.mouth] = f.o;
+    // The side axis may point either way; the sign keeps "open" outwards.
+    mouth = { t: f.t, p: f.o, up: f.f, sign: dot(cross(f.f, f.s), f.n) > 0 ? -1 : 1, jaws: [] };
+    f.bind = [BONES.mouth, BONES.mouth, 0];
+  }
+
   function lips(f: Frame, r: number, squash: number, thick: number, color: Rgb): void {
     const k = n(16, 6);
     const pts: V3[] = [];
@@ -653,7 +731,7 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
   }
 
   return {
-    form: opt.form, shape, stance, fins, rest, anchors,
+    form: opt.form, shape, stance, fins, eyes, mouth, rest, anchors,
     hasTail: tailPart !== undefined,
     position: new Float32Array(clay.pos),
     color: new Float32Array(clay.col),
