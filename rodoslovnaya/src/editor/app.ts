@@ -1,9 +1,9 @@
 import { Vector3, type WebGLRenderer } from 'three';
 import { steer } from '../body/drive';
-import { BODY } from '../config/body';
 import type { PartKind } from '../config/parts';
-import { clamp } from '../core/math';
+import { clamp, damp } from '../core/math';
 import { cloneGenome } from '../genome/genome';
+import { dietOf } from '../genome/start';
 import { computeStats } from '../genome/stats';
 import type { Form, Genome } from '../genome/types';
 import { Keys, Stick } from '../input/controls';
@@ -12,19 +12,23 @@ import { Creature } from '../render/creature';
 import { Parade } from '../render/parade';
 import { Stage } from '../render/stage';
 import { drawThumbs } from '../render/thumbs';
-import type { EditorVisit } from '../save/db';
 import type { Lineage } from '../stages/stage';
 import { el, swallowClicks } from '../ui/dom';
 import { ICONS } from '../ui/icons';
-import { Panel, type Tab } from '../ui/panel';
+import { Panel, type Mode as Tab } from '../ui/panel';
 import { HINTS, PART_TEXT, REFUSALS, T } from '../ui/strings';
 import { EditorSession, type Outcome } from './session';
 
 type Mode = 'edit' | 'test' | 'parade';
 type Grab =
   | { kind: 'orbit'; moved: boolean }
-  | { kind: 'vertebra' | 'thick'; i: number; from: Vector3; z: number; y: number; r: number }
+  /** Nose or tail handle. */
+  | { kind: 'end'; end: 'nose' | 'tail'; from: Vector3; z: number; y: number; moved: boolean }
+  /** A place of the back. It bends when pulled up or down and turns the camera when pulled sideways. */
+  | { kind: 'back'; i: number; uid: number | null; from: Vector3; moved: boolean }
   | { kind: 'part'; uid: number; moved: boolean };
+/** What two fingers change. */
+type Pinch = { kind: 'zoom' } | { kind: 'thick'; i: number } | { kind: 'size'; uid: number; size: number };
 /** A part card under the finger. */
 interface Carry { kind: PartKind; pointer: number; x: number; y: number; started: boolean; uid: number | null; ghost: HTMLElement | null }
 
@@ -35,20 +39,21 @@ const v1 = new Vector3(), v2 = new Vector3(), v3 = new Vector3();
 export interface EditorStart {
   lineage: Lineage;
   /** Unfinished work from an earlier visit. */
-  visit: EditorVisit | null;
-  /** The fish has not been in the ocean yet. */
-  first: boolean;
+  visit: Genome | null;
+  cell: boolean;
+  /** Shows the tools for checks: land, night, a crowd of creatures. */
+  dev: boolean;
 }
 
 export interface EditorHooks {
-  save(visit: EditorVisit): void;
+  save(visit: Genome): void;
   /** A new generation goes out with this body and the DNA that is left. */
   done(genome: Genome, dna: number): void;
 }
 
 let thumbs: ReturnType<typeof drawThumbs> | null = null;
 
-/** The nest: a stage with the creature, finger gestures and the panel. */
+/** The nest: the creature on the whole screen, finger gestures and a tray of tools at the bottom. */
 export class EditorApp {
   private readonly canvas = el('div', { id: 'view' });
   private readonly stop = new AbortController();
@@ -63,38 +68,42 @@ export class EditorApp {
   private readonly panel: Panel;
   private readonly orbit = new Orbit();
   private readonly box: HTMLElement;
-  private readonly buttons: Record<'undo' | 'redo' | 'random' | 'night' | 'form' | 'test' | 'parade' | 'back', HTMLButtonElement>;
+  private readonly buttons: Record<'undo' | 'redo' | 'night' | 'form' | 'test' | 'parade' | 'back' | 'finish', HTMLButtonElement>;
 
   private readonly session: EditorSession;
   private creature!: Creature;
   private parade: Parade | null = null;
   private mode: Mode = 'edit';
   private tab: Tab = 'body';
-  private form: Form;
+  private form: Form = 'water';
   private night = false;
   private readonly generation: number;
   private selected: number | null = null;
-  private vertebra = 1;
+  /** Chosen place of the body, null for the whole body. */
+  private place: number | null = null;
+  /** The camera turns here by itself until a finger takes it. */
+  private swing: number | null = null;
   private dirty = false;
   private stale = true;
   private grab: Grab | null = null;
   private carry: Carry | null = null;
   private readonly pointers = new Map<number, { x: number; y: number; x0: number; y0: number }>();
-  private pinch = 0;
+  private pinch: Pinch | null = null;
+  private spread0 = 0;
   private lookHold = 0;
   private toastTimer = 0;
   private hintTimer = 0;
   private lastSave = 0;
   private changed = false;
+  private readonly gaze = new Vector3();
   private last = 0;
   private frames = { n: 0, t: 0 };
 
   constructor(private readonly root: HTMLElement, renderer: WebGLRenderer, start: EditorStart, private readonly hooks: EditorHooks) {
-    const { lineage, visit } = start;
-    this.session = new EditorSession(visit?.genome ?? lineage.genome, lineage.dna, lineage.genome);
+    const { lineage, visit, cell } = start, rules = { allowed: new Set(lineage.unlocked), cell };
+    this.session = new EditorSession(visit ?? lineage.genome, lineage.dna, lineage.genome, rules);
     // An old save can hold a body that is too expensive now.
-    if (this.session.dna < 0) this.session = new EditorSession(lineage.genome, lineage.dna);
-    this.form = visit?.form ?? 'water';
+    if (this.session.dna < 0) this.session = new EditorSession(lineage.genome, lineage.dna, lineage.genome, rules);
     this.generation = lineage.generation;
     root.className = '';
     thumbs ??= drawThumbs(renderer, 0xe4cda3);
@@ -106,44 +115,44 @@ export class EditorApp {
     this.buttons = {
       undo: tool('undo', ICONS.undo, T.undo, () => this.history('undo'), 'edit-only'),
       redo: tool('redo', ICONS.redo, T.redo, () => this.history('redo'), 'edit-only'),
-      random: tool('random', ICONS.random, T.random, () => this.random(), 'edit-only'),
-      night: tool('night', ICONS.night, T.night, () => this.setNight(!this.night)),
-      form: tool('form', ICONS.land, T.land, () => this.setForm(this.form === 'water' ? 'land' : 'water')),
+      night: tool('night', ICONS.night, T.night, () => this.setNight(!this.night), 'away-only'),
+      form: tool('form', ICONS.land, T.land, () => this.setForm(this.form === 'water' ? 'land' : 'water'), 'away-only'),
       parade: tool('parade', ICONS.parade, T.parade, () => this.setMode(this.mode === 'parade' ? 'test' : 'parade'), 'away-only', T.parade),
-      test: tool('test', ICONS.play, T.test, () => this.setMode('test'), 'edit-only primary', T.test),
+      test: tool('test', ICONS.play, T.test, () => this.setMode('test'), 'edit-only', T.test),
+      finish: tool('finish', '', T.done, () => this.finish(), 'edit-only primary', T.done),
       back: tool('back', ICONS.close, T.back, () => this.setMode('edit'), 'away-only primary', T.back),
     };
     const b = this.buttons;
-    const tools = el('div', { class: 'tools' }, b.undo, b.redo, b.random, b.night, b.form, el('span', { class: 'gap' }), b.parade, b.test, b.back);
     this.stick.root.classList.add('away-only');
     this.box = el('main', { class: 'stage' }, renderer.domElement, this.canvas, this.dots);
 
-    this.stage = new Stage(renderer);
-    this.stage.setForm(this.form);
+    this.stage = new Stage(renderer, cell);
     this.panel = new Panel({
-      tab: (t) => { this.tab = t; this.selected = null; this.showHint(HINTS[t]); this.stale = true; },
+      mode: (t) => this.setTab(t),
       cardDown: (kind, card, e) => this.cardDown(kind, card, e),
       addPart: (kind) => this.addPart(kind),
+      locked: () => this.toast(T.locked),
       removePart: (uid) => { this.session.remove(uid); this.selected = null; this.touch(); },
       deselect: () => { this.selected = null; this.stale = true; },
       shape: (uid, patch) => { this.session.shapePart(uid, patch); this.touch(); },
       level: (uid, level) => this.report(this.session.setLevel(uid, level)),
-      vertebra: (i, patch) => { this.session.shapeVertebra(i, patch); this.touch(); },
-      addVertebra: () => this.report(this.session.addVertebra(this.vertebra)),
-      removeVertebra: () => this.report(this.session.removeVertebra(this.vertebra)),
+      body: (i, field, v) => { this.session.shapeBody(i, field, v); this.touch(); },
+      random: () => this.random(),
       paint: (patch) => { this.session.paint(patch); this.touch(); },
       begin: () => this.session.begin(),
       commit: () => { this.session.commit(); this.touch(); },
-      finish: () => this.finish(),
-    }, thumbs, start.first ? T.go : T.done(this.generation + 1));
-    this.box.append(this.panel.stats, tools, this.hint, this.toastBox, this.stick.root, this.fps);
-    this.root.replaceChildren(this.box, this.panel.root);
+    }, thumbs);
+    const tools = el('div', { class: 'tools' }, b.undo, b.redo, el('span', { class: 'gap' }), this.panel.modes, el('span', { class: 'gap' }),
+      ...(start.dev ? [b.form, b.night, b.parade] : []), b.test, b.finish, b.back);
+    this.box.append(this.panel.info, tools, this.hint, this.toastBox, this.stick.root, this.fps, this.panel.tray);
+    this.root.replaceChildren(this.box);
 
     this.bindCanvas();
     this.rebuild();
     this.watcher = new ResizeObserver(() => this.resize());
     this.watcher.observe(this.box);
     this.resize();
+    this.home();
     this.showHint(HINTS.body);
     const { signal } = this.stop;
     window.addEventListener('keydown', (e) => this.key(e), { signal });
@@ -169,24 +178,24 @@ export class EditorApp {
     this.creature.dispose();
     this.stage.dispose();
     this.box.remove();
-    this.panel.root.remove();
   }
 
   /** Read by the end-to-end checks. */
   get state() {
     const { genome, dna, complexity, canUndo } = this.session;
-    return { place: 'editor', genome: cloneGenome(genome), dna, complexity, canUndo, mode: this.mode, form: this.form, selected: this.selected, generation: this.generation, motion: { ...this.creature.motion }, calls: this.stage.renderer.info.render.calls };
+    return { place: 'editor', genome: cloneGenome(genome), dna, complexity, canUndo, mode: this.mode, tab: this.tab, spot: this.place, form: this.form, selected: this.selected, generation: this.generation, motion: { ...this.creature.motion }, calls: this.stage.renderer.info.render.calls };
   }
 
-  /** Screen position of a part or a vertebra, for the end-to-end checks. */
-  locate(what: { part?: number; vertebra?: number }): { x: number; y: number } {
-    if (what.vertebra !== undefined) this.vertebraPoint(what.vertebra, v1);
+  /** Screen position of a part, a place of the back, or the nose and tail handles, for the end-to-end checks. */
+  locate(what: { part?: number; vertebra?: number; end?: 'nose' | 'tail' }): { x: number; y: number } {
+    if (what.end) this.endPoint(what.end, v1);
+    else if (what.vertebra !== undefined) this.vertebraPoint(what.vertebra, v1);
     else {
       const a = this.creature.body.anchors.get(what.part!)!;
       this.creature.toWorld(a[0]!.p, a[0]!.t, v1);
     }
-    const p = this.project(v1), r = this.box.getBoundingClientRect();
-    return { x: p.x + r.left, y: p.y + r.top };
+    const p = this.project(v1), q = this.box.getBoundingClientRect();
+    return { x: p.x + q.left, y: p.y + q.top };
   }
 
   // ---- Changes ----------------------------------------------------------------------------------
@@ -210,14 +219,42 @@ export class EditorApp {
     this.touch();
   }
 
+  private setTab(t: Tab): void {
+    this.tab = t;
+    this.selected = this.place = null;
+    // The side view shows the back best.
+    if (t === 'body') this.swing = 1.4;
+    this.showHint(HINTS[t]);
+    this.stale = true;
+  }
+
+  private select(uid: number): void {
+    this.selected = uid;
+    this.tab = 'parts';
+    this.showHint(HINTS.part);
+    this.stale = true;
+  }
+
+  /** The body fills the free part of the screen. */
+  private home(): void {
+    const { spine } = this.session.genome, length = spine[0]!.z - spine[spine.length - 1]!.z;
+    Object.assign(this.orbit, { yaw: this.tab === 'body' ? 1.4 : 0.95, pitch: 0.24, distance: 2 + length * 1.15 });
+  }
+
   private addPart(kind: PartKind): void {
     const res = this.session.add(kind);
     if (res.ok) this.selected = res.uid ?? null;
     this.report(res);
-    if (res.ok) this.showHint(HINTS.part);
+    if (res.ok) this.select(res.uid!);
   }
 
   private finish(): void {
+    const { genome, baseline } = this.session;
+    if (!dietOf(genome) && dietOf(baseline)) {
+      this.setTab('parts');
+      this.toast(T.noMouth, 3000);
+      return;
+    }
     this.hooks.done(cloneGenome(this.session.genome), this.session.dna);
   }
 
@@ -245,7 +282,8 @@ export class EditorApp {
     const m = this.creature.motion;
     if (mode === 'edit') {
       Object.assign(m, { x: 0, z: 0, heading: 0, speed: 0, turn: 0 });
-      Object.assign(this.orbit, { yaw: 0.95, pitch: 0.24, distance: 5.2 });
+      if (this.form !== 'water') this.setForm('water');
+      this.home();
       this.dirty = true;
       this.showHint(this.selected === null ? HINTS[this.tab] : HINTS.part);
     } else if (mode === 'test') {
@@ -256,6 +294,7 @@ export class EditorApp {
     }
     this.fps.textContent = '';
     this.stale = true;
+    this.resize();
   }
 
   private openParade(): void {
@@ -287,6 +326,10 @@ export class EditorApp {
       this.rebuild();
     }
     const m = this.creature.motion;
+    if (this.swing !== null) {
+      this.orbit.yaw = damp(this.orbit.yaw, this.swing, 6, dt);
+      if (Math.abs(this.orbit.yaw - this.swing) < 0.01) this.swing = null;
+    }
     if (this.mode === 'test') {
       steer(m, this.stick.value, this.orbit.yaw + Math.PI, computeStats(this.session.genome, this.form), dt);
       const d = Math.hypot(m.x, m.z), far = 19;
@@ -298,7 +341,9 @@ export class EditorApp {
       }
     }
     // The body holds still while it is being shaped.
-    const still = this.mode === 'edit' && (this.session.dragging || this.tab === 'body');
+    const still = this.mode === 'edit' && (this.session.dragging || this.tab === 'body' && this.grab !== null);
+    // In the editor the creature looks at the player.
+    this.creature.face.look = this.mode === 'edit' ? this.gaze.copy(this.stage.camera.position).normalize() : null;
     if (this.mode !== 'parade') this.creature.update(still ? 0 : dt);
     else this.parade!.update(dt, this.stage.camera);
 
@@ -308,8 +353,7 @@ export class EditorApp {
       this.orbit.target.set(0, this.form === 'land' ? 0.3 : 0, 0);
       if (!this.pointers.size) this.orbit.yaw += dt * 0.06;
     } else {
-      // Lift the creature above the stats line.
-      this.orbit.target.set(m.x, height - (this.mode === 'edit' ? 0.22 : 0), m.z);
+      this.orbit.target.set(m.x, height, m.z);
     }
     this.orbit.apply(this.stage.camera, dt, this.form === 'land' ? 0 : -1.5);
     this.stage.render(dt, this.mode === 'parade' ? { x: 0, y: 0, z: 0 } : { x: m.x, y: height, z: m.z });
@@ -340,18 +384,22 @@ export class EditorApp {
     b.form.querySelector('svg')!.outerHTML = land ? ICONS.water : ICONS.land;
     b.form.title = land ? T.water : T.land;
     b.form.setAttribute('aria-label', b.form.title);
-    this.panel.refresh({ session: this.session, tab: this.tab, form: this.form, selected: this.selected, vertebra: this.vertebra });
+    this.panel.refresh({ session: this.session, mode: this.tab, form: this.form, selected: this.selected, place: this.place });
   }
 
   private save(now = performance.now()): void {
     this.changed = false;
     this.lastSave = now;
-    this.hooks.save({ genome: cloneGenome(this.session.genome), form: this.form });
+    this.hooks.save(cloneGenome(this.session.genome));
   }
 
   private resize(): void {
     const r = this.box.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) this.stage.resize(r.width, r.height);
+    if (r.width <= 0 || r.height <= 0) return;
+    // The free space lies between the top bar and the tray.
+    const lift = this.mode === 'edit' ? (this.panel.tray.offsetHeight - 56) / 2 : 0;
+    // The readouts cover the left side.
+    this.stage.resize(r.width, r.height, lift, this.mode === 'edit' && r.width > r.height ? 58 : 0);
   }
 
   private toast(text: string, ms = 1700): void {
@@ -380,18 +428,19 @@ export class EditorApp {
     return this.creature.toWorld([0, v.y, v.z], this.creature.body.shape.tAtZ(v.z), out);
   }
 
-  private thickPoint(out: Vector3): Vector3 {
-    const v = this.session.genome.spine[this.vertebra]!;
-    return this.creature.toWorld([0, v.y + v.r + 0.2, v.z], this.creature.body.shape.tAtZ(v.z), out);
+  /** Handles stand a little outside of the body, so that a finger does not cover it. */
+  private endPoint(end: 'nose' | 'tail', out: Vector3): Vector3 {
+    const { spine } = this.session.genome, v = end === 'nose' ? spine[0]! : spine[spine.length - 1]!, dir = end === 'nose' ? 1 : -1;
+    return this.creature.toWorld([0, v.y, v.z + dir * (v.r + 0.2)], end === 'nose' ? 0 : 1, out);
   }
 
   private drawDots(): void {
     const { spine } = this.session.genome;
-    this.vertebra = Math.min(this.vertebra, spine.length - 1);
+    if (this.place !== null) this.place = Math.min(this.place, spine.length - 1);
     const want: { x: number; y: number; cls: string }[] = [];
     if (this.tab === 'body') {
-      spine.forEach((_, i) => want.push({ ...this.project(this.vertebraPoint(i, v1)), cls: i === this.vertebra ? 'on' : '' }));
-      want.push({ ...this.project(this.thickPoint(v1)), cls: 'thick' });
+      spine.forEach((_, i) => want.push({ ...this.project(this.vertebraPoint(i, v1)), cls: i === this.place ? 'on' : '' }));
+      for (const end of ['nose', 'tail'] as const) want.push({ ...this.project(this.endPoint(end, v1)), cls: 'end' });
     } else if (this.selected !== null) {
       const a = this.creature.body.anchors.get(this.selected);
       if (a) {
@@ -467,9 +516,8 @@ export class EditorApp {
       const { x, y } = this.local(e);
       this.pointers.set(e.pointerId, { x, y, x0: x, y0: y });
       if (this.pointers.size === 2) {
-        // A second finger always means zoom.
         this.dropGrab(false);
-        this.pinch = this.spread();
+        this.pinch = this.startPinch();
         return;
       }
       if (this.pointers.size === 1) this.grab = this.pick(x, y);
@@ -481,9 +529,7 @@ export class EditorApp {
       p.x = x;
       p.y = y;
       if (this.pointers.size === 2) {
-        const s = this.spread();
-        if (this.pinch > 0 && s > 0) this.orbit.zoom(this.pinch / s);
-        this.pinch = s;
+        this.movePinch();
         return;
       }
       if (this.grab && this.pointers.size === 1) this.pull(this.grab, p, dx, dy, e.pointerType);
@@ -492,6 +538,7 @@ export class EditorApp {
       const p = this.pointers.get(e.pointerId);
       if (!p) return;
       this.pointers.delete(e.pointerId);
+      this.endPinch();
       if (this.grab) this.dropGrab(e.type === 'pointerup');
       if (this.pointers.size === 1) this.grab = { kind: 'orbit', moved: true };
     };
@@ -511,21 +558,63 @@ export class EditorApp {
     return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
   }
 
+  private startPinch(): Pinch | null {
+    const [a, b] = [...this.pointers.values()];
+    if (!a || !b) return null;
+    this.spread0 = Math.max(20, this.spread());
+    const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
+    if (this.mode === 'edit' && this.tab === 'parts') {
+      const p = this.session.part(this.selected);
+      if (p) { this.session.begin(); return { kind: 'size', uid: p.uid, size: p.size }; }
+    }
+    const i = this.mode === 'edit' && this.tab === 'body' ? this.backAt(x, y) : null;
+    if (i === null) return { kind: 'zoom' };
+    this.session.begin();
+    this.place = i;
+    return { kind: 'thick', i };
+  }
+
+  private movePinch(): void {
+    const q = this.pinch, s = Math.max(20, this.spread()), k = s / this.spread0;
+    if (!q) return;
+    if (q.kind === 'zoom') {
+      this.orbit.zoom(1 / k);
+      this.spread0 = s;
+      return;
+    }
+    if (q.kind === 'thick') this.session.fatten(q.i, k);
+    else this.session.shapePart(q.uid, { size: q.size * k });
+    this.touch();
+  }
+
+  private endPinch(): void {
+    if (this.pinch && this.pinch.kind !== 'zoom') { this.session.commit(); this.touch(); }
+    this.pinch = null;
+  }
+
+  /** Place of the back under the finger. */
+  private backAt(x: number, y: number): number | null {
+    let best: number | null = null, low = 1;
+    this.session.genome.spine.forEach((q, i) => {
+      this.vertebraPoint(i, v1);
+      const wide = (q.r / v1.distanceTo(this.stage.camera.position)) * this.box.clientHeight / (2 * Math.tan((this.stage.camera.fov * Math.PI) / 360));
+      const s = this.project(v1), d = Math.hypot(s.x - x, s.y - y) / Math.max(34, wide + 8);
+      if (d < low) { low = d; best = i; }
+    });
+    return best;
+  }
+
   private pick(x: number, y: number): Grab {
     if (this.mode === 'edit' && this.tab === 'body') {
       const { spine } = this.session.genome;
-      const near = (p: Vector3) => { const s = this.project(p); return Math.hypot(s.x - x, s.y - y); };
-      let i = this.vertebra, kind: 'vertebra' | 'thick' = 'thick';
-      let d = near(this.thickPoint(v1)) - 2;
-      spine.forEach((_, k) => { const q = near(this.vertebraPoint(k, v1)); if (q < d) { d = q; i = k; kind = 'vertebra'; } });
-      if (d < 32) {
-        this.vertebra = i;
-        this.stale = true;
-        this.session.begin();
-        const v = spine[i]!;
-        const at = kind === 'thick' ? this.thickPoint(new Vector3()) : this.vertebraPoint(i, new Vector3());
-        return { kind, i, from: this.onPlane(x, y, at, new Vector3()), z: v.z, y: v.y, r: v.r };
+      for (const end of ['nose', 'tail'] as const) {
+        const at = this.endPoint(end, new Vector3()), s = this.project(at);
+        if (Math.hypot(s.x - x, s.y - y) > 34) continue;
+        const v = end === 'nose' ? spine[0]! : spine[spine.length - 1]!;
+        return { kind: 'end', end, from: this.onPlane(x, y, at, new Vector3()), z: v.z, y: v.y, moved: false };
       }
+      const i = this.backAt(x, y);
+      if (i !== null) return { kind: 'back', i, uid: this.partAt(x, y), from: this.onPlane(x, y, this.vertebraPoint(i, new Vector3()), new Vector3()), moved: false };
     } else if (this.mode === 'edit' && this.tab !== 'paint') {
       const uid = this.partAt(x, y);
       if (uid !== null) return { kind: 'part', uid, moved: false };
@@ -538,6 +627,7 @@ export class EditorApp {
     if (g.kind === 'orbit') {
       g.moved ||= far;
       if (g.moved) {
+        this.swing = null;
         this.orbit.rotate(dx, dy);
         this.lookHold = 1.5;
       }
@@ -552,15 +642,20 @@ export class EditorApp {
       if (g.moved) this.dragPart(g.uid, p.x, p.y - (pointer === 'touch' ? FINGER_LIFT : 0));
       return;
     }
-    const now = this.onPlane(p.x, p.y, g.from, new Vector3());
-    if (g.kind === 'thick') this.session.shapeVertebra(g.i, { r: g.r + now.y - g.from.y });
-    else {
-      this.session.restart();
-      this.session.shapeVertebra(g.i, {
-        z: g.z + now.z - g.from.z,
-        y: clamp(g.y + now.y - g.from.y, -BODY.maxLift, BODY.maxLift),
-      });
+    if (!g.moved) {
+      if (!far) return;
+      if (g.kind === 'back' && Math.abs(p.x - p.x0) > Math.abs(p.y - p.y0)) {
+        this.grab = { kind: 'orbit', moved: true };
+        return;
+      }
+      g.moved = true;
+      this.swing = null;
+      this.session.begin();
+      if (g.kind === 'back') this.place = g.i;
     }
+    const now = this.onPlane(p.x, p.y, g.from, new Vector3());
+    if (g.kind === 'back') this.session.bend(g.i, now.y - g.from.y);
+    else this.session.stretch(g.end, g.z + now.z - g.from.z, g.y + now.y - g.from.y);
     this.touch();
   }
 
@@ -576,24 +671,25 @@ export class EditorApp {
     const g = this.grab;
     this.grab = null;
     if (!g || g.kind === 'orbit') {
-      if (g && !g.moved && done && this.selected !== null) {
-        this.selected = null;
+      if (g && !g.moved && done) {
+        this.selected = this.place = null;
         this.stale = true;
       }
       return;
     }
     if (g.kind === 'part') {
       if (!g.moved) {
-        if (done) {
-          this.selected = g.uid;
-          this.showHint(HINTS.part);
-        }
-        this.stale = true;
+        if (done) this.select(g.uid);
         return;
       }
       if (done) this.session.commit();
       else this.session.cancel();
       if (!this.session.part(g.uid)) this.selected = null;
+    } else if (!g.moved) {
+      if (!done || g.kind === 'end') return;
+      if (g.uid !== null) this.select(g.uid);
+      else { this.place = g.i; this.stale = true; }
+      return;
     } else if (done) {
       this.session.centre();
       this.session.commit();
@@ -605,7 +701,7 @@ export class EditorApp {
 
   private cardDown(kind: PartKind, card: HTMLElement, e: PointerEvent): void {
     if (this.carry || e.button !== 0) return;
-    // Touch keeps scrolling the list along its axis; pulling sideways starts the drag.
+    // A swipe along the strip scrolls it, pulling up starts the drag.
     if (card.hasPointerCapture(e.pointerId)) card.releasePointerCapture(e.pointerId);
     this.carry = { kind, pointer: e.pointerId, x: e.clientX, y: e.clientY, started: false, uid: null, ghost: null };
   }
@@ -636,7 +732,7 @@ export class EditorApp {
     const lift = e.pointerType === 'touch' ? FINGER_LIFT : 0;
     c.ghost!.style.transform = `translate(${e.clientX}px, ${e.clientY - lift}px)`;
     const r = this.box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top - lift;
-    const inside = x > 0 && y > 0 && x < r.width && y < r.height;
+    const inside = x > 0 && y > 0 && x < r.width && y < r.height - this.panel.tray.offsetHeight;
     this.session.restart();
     const at = inside ? this.skinAt(x, y) : null;
     c.uid = null;
@@ -659,8 +755,7 @@ export class EditorApp {
     swallowClicks(60);
     if (done && c.uid !== null) {
       this.session.commit();
-      this.selected = c.uid;
-      this.showHint(HINTS.part);
+      this.select(c.uid);
     } else {
       this.session.cancel();
       this.selected = null;

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { FOOD, OCEAN, PREDATOR, PRESSURE, SWIMMER } from '../../src/config/ocean';
 import { Rng } from '../../src/core/rng';
 import { defaultGenome, makePart } from '../../src/genome/genome';
+import { newLineage } from '../../src/genome/start';
 import { FollowCamera } from '../../src/stages/ocean/camera';
 import { flowAt, STREAMS } from '../../src/stages/ocean/currents';
 import { foodAround } from '../../src/stages/ocean/food';
@@ -12,7 +13,7 @@ const STEP = 1 / 60;
 let sim: OceanSim;
 const start = (genome = defaultGenome()) => {
   sim = new OceanSim();
-  sim.init({ genome, generation: 1, dna: 100 });
+  sim.init({ ...newLineage(), genome, dna: 100 });
 };
 beforeEach(() => start());
 const run = (seconds: number, each?: () => void) => {

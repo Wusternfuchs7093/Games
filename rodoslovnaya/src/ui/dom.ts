@@ -25,10 +25,12 @@ function press(e: HTMLElement, act: (ev: Event) => void): void {
     const d = down;
     down = null;
     if (!d || d.id !== p.pointerId || Math.hypot(p.clientX - d.x, p.clientY - d.y) > 9 || !enabled()) return;
-    swallowClicks();
     act(p);
+    // Counted from the end: a new screen can take longer to build than the browser waits with its click.
+    swallowClicks();
   });
-  e.addEventListener('click', (c) => { if (enabled()) act(c); });
+  // Only keyboards and assistive tools: a late click of a tap could land on a button of the next screen.
+  e.addEventListener('click', (c) => { if (c.detail === 0 && enabled()) act(c); });
 }
 
 /** Creates an element. `onpress` is a button press, other `on...` props are listeners, `html` is trusted markup, `text` is plain text. */

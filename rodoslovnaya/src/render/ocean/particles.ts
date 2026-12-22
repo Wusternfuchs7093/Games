@@ -29,7 +29,8 @@ export class Particles {
   private next = 0;
   private readonly scale = { value: 400 };
 
-  constructor(scene: Scene) {
+  /** `surface` is the height where bubbles burst. */
+  constructor(scene: Scene, private readonly surface = 0) {
     const g = new BufferGeometry();
     for (const [name, n] of [['position', 3], ['aC', 4], ['aSK', 2]] as const) g.setAttribute(name, new BufferAttribute(new Float32Array(POOL * n), n).setUsage(DynamicDrawUsage));
     this.points = new Points(g, new ShaderMaterial({
@@ -59,7 +60,8 @@ export class Particles {
     this.points.frustumCulled = this.dust.frustumCulled = false;
     this.points.renderOrder = 5;
     this.dust.renderOrder = 5;
-    scene.add(this.points, this.dust);
+    scene.add(this.points);
+    if (surface === 0) scene.add(this.dust);
   }
 
   resize(height: number, fov: number): void { this.scale.value = height / (2 * Math.tan((fov * Math.PI) / 360)) * 2; }
@@ -92,7 +94,7 @@ export class Particles {
         b.y += b.vy * dt;
         b.z += b.vz * dt;
         // Bubbles end at the surface, drops above it fall back.
-        if (b.kind && b.y > 0) b.life = 0;
+        if (b.kind && b.y > this.surface) b.life = 0;
       }
       const u = Math.max(0, b.life / b.max);
       pos.setXYZ(i, b.x, b.y, b.z);

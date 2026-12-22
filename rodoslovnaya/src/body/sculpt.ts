@@ -331,7 +331,7 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
       for (const [joint, dir, color] of [[2, 1, shade(base, 0.82)], [3, -1, shade(base, 0.95)]] as const) {
         if (!near && (joint === 3 || quality < 0.7)) continue;
         const pole = turn(e.look, e.x, dir * (140 * Math.PI) / 180);
-        const py = cross(e.x, pole), m = n(5, 2), R = r * (joint === 2 ? 1.1 : 1.07);
+        const py = cross(e.x, pole), m = n(5, 2), R = r * (joint === 2 ? 1.17 : 1.14);
         clay.loft(Array.from({ length: m + 1 }, (_, i): Station => {
           const q = (i / m) * 1.56, w = R * Math.max(0.001, Math.sin(q));
           return { c: add(e.c, pole, R * Math.cos(q)), x: scale(e.x, w), y: scale(py, w) };
@@ -343,8 +343,10 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
 
   if (opt.only === undefined && !has('bigEyes')) {
     // Every creature sees at least a little.
-    const p: PartGene = { uid: -1, kind: 'bigEyes', level: 1, t: 0.13, a: 1.05, size: 1, tilt: 0, width: 1 };
-    drawEye(p, 0.035 + 0.19 * frame(p).r, true);
+    // Round cells are seen from above, so their eyes are bigger and closer to the top.
+    const young = 1 - smooth(1, 1.45, g.spine[0]!.z - g.spine[g.spine.length - 1]!.z);
+    const p: PartGene = { uid: -1, kind: 'bigEyes', level: 1, t: 0.13 + 0.07 * young, a: 1.05 - 0.3 * young, size: 1, tilt: 0, width: 1 };
+    drawEye(p, 0.035 + (0.19 + 0.13 * young) * frame(p).r, true);
   }
 
   const pairs = finPairs(g).slice(0, 3);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EDITOR } from '../../src/config/editor';
+import { newLineage } from '../../src/genome/start';
 import { EditorSession } from '../../src/editor/session';
 import { defaultGenome } from '../../src/genome/genome';
 
@@ -27,7 +28,7 @@ describe('editor session', () => {
     const s = open();
     const before = s.genome.spine[2]!.r;
     s.begin();
-    for (let i = 0; i < 20; i++) s.shapeVertebra(2, { r: before + i * 0.005 });
+    for (let i = 0; i < 20; i++) s.shapeBody(2, 'r', before + i * 0.005);
     s.commit();
     s.undo();
     expect(s.genome.spine[2]!.r).toBe(before);
@@ -75,11 +76,30 @@ describe('editor session', () => {
     }
   });
 
-  it('keeps 4 to 8 vertebrae', () => {
-    const s = open();
-    for (let i = 0; i < 9; i++) s.addVertebra(1);
+  it('adds and removes vertebrae while the nose is pulled', () => {
+    const s = open(), tail = () => s.genome.spine[s.genome.spine.length - 1]!.z, stay = tail();
+    s.begin();
+    s.stretch('nose', 9, 0);
     expect(s.genome.spine.length).toBe(8);
-    for (let i = 0; i < 9; i++) s.removeVertebra(1);
+    expect(tail()).toBeCloseTo(stay);
+    s.stretch('nose', -9, 0);
     expect(s.genome.spine.length).toBe(4);
+    s.commit();
+    s.undo();
+    expect(s.genome).toEqual(defaultGenome());
+  });
+
+  it('keeps a cell short and gives it only parts that were found', () => {
+    const l = newLineage('meat'), rules = { allowed: new Set(l.unlocked), cell: true };
+    const s = new EditorSession(l.genome, 400, l.genome, rules);
+    s.begin();
+    s.stretch('tail', -9, 0);
+    s.commit();
+    expect(s.genome.spine.length).toBeLessThanOrEqual(5);
+    expect(s.genome.spine[0]!.z - s.genome.spine[s.genome.spine.length - 1]!.z).toBeLessThanOrEqual(1.51);
+    for (let i = 0; i < 40; i++) {
+      s.randomize(i);
+      for (const p of s.genome.parts) expect(l.unlocked).toContain(p.kind);
+    }
   });
 });

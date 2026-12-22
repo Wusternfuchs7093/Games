@@ -1,12 +1,21 @@
 import { BODY } from '../config/body';
 import { EDITOR } from '../config/editor';
-import { PARTS, PART_RULES, type PartKind } from '../config/parts';
+import { PARTS, PART_LIST, PART_RULES, type PartKind } from '../config/parts';
+import { clamp } from '../core/math';
 import { partPrice, visitCost } from '../genome/economy';
 import { canCarry, centreSpine, cloneGenome, complexity, makePart, placePart, relaxSpine } from '../genome/genome';
 import { randomGenome } from '../genome/random';
-import type { Genome, Level, PartGene, Skin, Vertebra } from '../genome/types';
+import { resampleSpine } from '../genome/start';
+import type { Genome, Level, PartGene, Skin } from '../genome/types';
 
-export type Refusal = 'dna' | 'complexity' | 'count' | 'spine';
+export type Refusal = 'dna' | 'complexity' | 'count';
+export interface Rules {
+  /** Parts the kin has found. */
+  allowed: ReadonlySet<PartKind>;
+  /** Cells stay short and round. */
+  cell: boolean;
+}
+const FREE: Rules = { allowed: new Set(PART_LIST.map((p) => p.kind)), cell: false };
 export type Outcome = { ok: true } | { ok: false; why: Refusal };
 const OK: Outcome = { ok: true };
 const no = (why: Refusal): Outcome => ({ ok: false, why });
@@ -20,7 +29,7 @@ export class EditorSession {
   private future: Genome[] = [];
   private held: Genome | null = null;
 
-  constructor(genome: Genome, readonly purse: number, baseline: Genome = genome) {
+  constructor(genome: Genome, readonly purse: number, baseline: Genome = genome, readonly rules: Rules = FREE) {
     this.genome = cloneGenome(genome);
     this.baseline = cloneGenome(baseline);
   }
@@ -131,39 +140,57 @@ export class EditorSession {
     if (p) placePart(Object.assign(p, patch));
   }
 
-  /** Call inside a gesture. */
-  shapeVertebra(i: number, patch: Partial<Vertebra>): void {
-    const v = this.genome.spine[i];
-    if (!v) return;
-    Object.assign(v, patch);
+  /** Length and number of vertebrae that this stage allows. */
+  private get room(): { min: number; max: number; bones: number } {
+    return this.rules.cell ? { min: 0.66, max: 1.5, bones: 5 } : { min: 1, max: (BODY.maxVertebrae - 1) * 0.62, bones: BODY.maxVertebrae };
+  }
+
+  /** Pulls the nose or the tail to a new place. Vertebrae appear and vanish by themselves. Call inside a gesture. */
+  stretch(end: 'nose' | 'tail', z: number, y: number): void {
+    this.restart();
+    const s = this.genome.spine, last = s.length - 1, stay = (end === 'nose' ? s[last]! : s[0]!).z, { min, max, bones } = this.room;
+    const length = clamp(end === 'nose' ? z - stay : stay - z, min, max), gap = length / last;
+    const n = gap < 0.28 || gap > 0.56 ? clamp(Math.round(length / 0.42) + 1, BODY.minVertebrae, bones) : s.length;
+    const next = resampleSpine(s, n, length), tip = end === 'nose' ? 0 : n - 1, shift = stay - next[n - 1 - tip]!.z;
+    const dy = y - next[tip]!.y;
+    next.forEach((v, i) => {
+      v.z += shift;
+      v.y += dy * [1, 0.45, 0.12][Math.abs(i - tip)]! || 0;
+    });
+    relaxSpine(next, n - 1 - tip);
+    this.genome.spine = next;
+  }
+
+  /** Lifts one place of the back; the neighbours follow a little. Call inside a gesture. */
+  bend(i: number, dy: number): void {
+    this.restart();
+    const { spine } = this.genome;
+    spine.forEach((v, k) => { v.y += dy * ([1, 0.4][Math.abs(k - i)] ?? 0); });
+    relaxSpine(spine, i);
+  }
+
+  /** Makes a place thicker or thinner, softly fading to the sides. Call inside a gesture. */
+  fatten(i: number, k: number): void {
+    this.restart();
+    this.genome.spine.forEach((v, q) => { v.r *= k ** Math.exp(-0.9 * (q - i) ** 2); });
     relaxSpine(this.genome.spine, i);
   }
 
+  /** Sets thickness or width of one place, or of the whole body when `i` is null. Call inside a gesture. */
+  shapeBody(i: number | null, field: 'r' | 'flat', value: number): void {
+    this.restart();
+    const { spine } = this.genome;
+    if (i !== null && spine[i]) spine[i][field] = value;
+    else {
+      const k = value / this.average(field);
+      for (const v of spine) v[field] *= k;
+    }
+    relaxSpine(spine);
+  }
+
+  average(field: 'r' | 'flat'): number { return this.genome.spine.reduce((s, v) => s + v[field], 0) / this.genome.spine.length; }
+
   centre(): void { centreSpine(this.genome.spine); }
-
-  addVertebra(after: number): Outcome {
-    return this.apply(({ spine }) => {
-      if (spine.length >= BODY.maxVertebrae) return no('spine');
-      const i = Math.min(after, spine.length - 2), a = spine[i]!, b = spine[i + 1]!;
-      const gap = Math.max(BODY.minGap, (a.z - b.z) * 0.62);
-      const mid: Vertebra = { z: a.z - gap, y: (a.y + b.y) / 2, r: (a.r + b.r) / 2, flat: (a.flat + b.flat) / 2 };
-      for (let k = i + 1; k < spine.length; k++) spine[k]!.z -= gap * 2 - (a.z - b.z);
-      spine.splice(i + 1, 0, mid);
-      relaxSpine(spine);
-      centreSpine(spine);
-      return OK;
-    });
-  }
-
-  removeVertebra(i: number): Outcome {
-    return this.apply(({ spine }) => {
-      if (spine.length <= BODY.minVertebrae) return no('spine');
-      spine.splice(i, 1);
-      relaxSpine(spine);
-      centreSpine(spine);
-      return OK;
-    });
-  }
 
   paint(patch: Partial<Skin>): void {
     if (this.held) Object.assign(this.genome.skin, patch);
@@ -174,7 +201,7 @@ export class EditorSession {
   randomize(seed: number): void {
     this.apply((g) => {
       for (let budget = this.purse; ; budget = Math.floor(budget * 0.8)) {
-        const r = randomGenome(seed, budget);
+        const r = randomGenome(seed, budget, this.rules);
         // New ids, so that parts of the old body count as removed.
         const top = Math.max(0, ...g.parts.map((p) => p.uid), ...this.baseline.parts.map((p) => p.uid));
         r.parts.forEach((p, k) => { p.uid = top + 1 + k; });

@@ -22,6 +22,8 @@ export const ICONS = {
   paint: svg('<path d="M12 3a9 9 0 1 0 0 18c1.700 0 2-1.200 1.500-2.300-.6-1.300.2-2.700 1.800-2.700H18a3 3 0 0 0 3-3c0-5.500-4-10-9-10Z"/><path d="M7.500 12h.01M10 7.700h.01M15 7.700h.01" stroke-width="3"/>'),
   dash: svg('<path d="M13 3 5 13.500h6L10 21l9-11h-6.500z"/>'),
   egg: svg('<path d="M12 3c3.500 0 6.500 5.500 6.500 10a6.500 6.500 0 0 1-13 0C5.500 8.500 8.500 3 12 3Z"/><path d="M9.500 13.500h.01M13.500 10h.01M14 16h.01" stroke-width="3"/>'),
+  full: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+  back: svg('<path d="m14 5-7 7 7 7"/>'),
   menu: svg('<path d="M8 5v14M16 5v14" stroke-width="3.200"/>'),
   heart: svg('<path d="M12 20S4 15 4 9.500A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.500C20 15 12 20 12 20Z" fill="currentColor"/>'),
   parade: svg('<circle cx="6" cy="8" r="2.500"/><circle cx="18" cy="8" r="2.500"/><circle cx="12" cy="15" r="2.500"/>'),

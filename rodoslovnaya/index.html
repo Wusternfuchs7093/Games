@@ -3,11 +3,20 @@
 <head>
 <meta charset="utf-8">
 <title>Родословная</title>
-<meta name="claude:search" content="Редактор существ из цветной глины для игры «Родословная». Игрок тянет позвонки, ставит части тела пальцем, меняет цвет и свечение, а потом проверяет, как существо плавает и ходит. Одно и то же тело в воде получает плавники, а на суше лапы. Симулятор эволюции, конструктор существ, 3D.">
+<meta name="claude:search" content="Игра-эволюция «Родословная» для телефона. Метеорит падает на планету Омма, из осколка рождается клетка. Игрок выбирает путь хищника, травоядного или всеядного, ест, растёт, меняет тело в редакторе и выводит свой род в океан. Три места для сохранений, режим разработчика для перехода между стадиями. Симулятор эволюции, конструктор существ, 3D.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<style>
+html, body { background: #050a14; }
+#splash { position: fixed; inset: 0; z-index: 20; display: grid; place-content: center; gap: 14px; text-align: center; background: #050a14; color: #fff1d8; font: 700 16px/1.3 system-ui, sans-serif; transition: opacity .45s; }
+#splash.gone { opacity: 0; pointer-events: none; }
+#splash b { font-size: 34px; }
+#splash em { display: block; width: 240px; height: 12px; margin: auto; border-radius: 8px; background: #22344a; overflow: hidden; }
+#splash i { display: block; width: 6%; height: 100%; border-radius: 8px; background: #ff8a4a; transition: width .2s; }
+</style>
 </head>
 <body>
 <div id="app"></div>
+<div id="splash" role="status"><b>Родословная</b><em><i></i></em><span>Лепим планету</span></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -63,6 +63,13 @@ export function toGeometry(b: BodyData): BufferGeometry {
   return g;
 }
 
+/** Built body that several creatures of one kind share. */
+export interface Breed { body: BodyData; geometry: BufferGeometry }
+export function makeBreed(genome: Genome, form: Form): Breed {
+  const body = sculpt(genome, { form, detail: 'near' });
+  return { body, geometry: toGeometry(body) };
+}
+
 /** A living creature on the scene: near and far meshes on one skeleton, one draw call at a time. */
 export class Creature {
   readonly root = new Group();
@@ -79,9 +86,12 @@ export class Creature {
   /** Rotation of the whole body, for diving. */
   pitch = 0;
   roll = 0;
+  /** Scale of the whole body. */
+  size: number;
 
-  constructor(genome: Genome, form: Form, private readonly options: { lod?: boolean; ground?: (x: number, z: number) => number; size?: number } = {}) {
-    this.body = sculpt(genome, { form, detail: 'near' });
+  constructor(genome: Genome, form: Form, private readonly options: { lod?: boolean; ground?: (x: number, z: number) => number; size?: number; breed?: Breed } = {}) {
+    this.size = options.size ?? 1;
+    this.body = options.breed?.body ?? sculpt(genome, { form, detail: 'near' });
     this.rig = makeRig(this.body, options.ground);
     this.face = new Face(this.body, genome.seed);
     const inverses: Matrix4[] = [];
@@ -93,13 +103,13 @@ export class Creature {
       inverses.push(new Matrix4().makeTranslation(-r[0], -r[1], -r[2]));
     }
     this.skeleton = new Skeleton(this.bones, inverses);
-    this.near = this.mesh(this.body);
+    this.near = this.mesh(this.body, options.breed?.geometry);
     this.far = options.lod ? this.mesh(sculpt(genome, { form, detail: 'far' })) : null;
     if (this.far) this.far.visible = false;
   }
 
-  private mesh(b: BodyData): SkinnedMesh {
-    const m = new SkinnedMesh(toGeometry(b), getClay());
+  private mesh(b: BodyData, ready?: BufferGeometry): SkinnedMesh {
+    const m = new SkinnedMesh(ready ?? toGeometry(b), getClay());
     m.bind(this.skeleton, new Matrix4());
     m.castShadow = true;
     m.receiveShadow = true;
@@ -127,7 +137,7 @@ export class Creature {
     const m = this.motion;
     this.root.position.set(m.x, m.y, m.z);
     this.root.rotation.set(-this.pitch, m.heading, this.roll, 'YXZ');
-    const s = Math.max(-0.35, Math.min(0.45, this.stretch.update(dt))), k = this.options.size ?? 1;
+    const s = Math.max(-0.35, Math.min(0.45, this.stretch.update(dt))), k = this.size;
     this.root.scale.set(k * (1 - s * 0.55), k * (1 - s * 0.55), k * (1 + s));
   }
 
@@ -138,7 +148,7 @@ export class Creature {
   }
 
   dispose(): void {
-    this.near.geometry.dispose();
+    if (!this.options.breed) this.near.geometry.dispose();
     this.far?.geometry.dispose();
     this.skeleton.dispose();
     this.root.removeFromParent();

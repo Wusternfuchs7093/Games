@@ -21,6 +21,10 @@ const MOODS: Record<Form, { day: Mood; night: Mood }> = {
     night: { top: 0x141a38, low: 0x3a3252, fog: 0x2a2746, sky: 0x5a62a0, ground: 0x241c30, sun: 0xb9c4f5, sunPower: 0.5, fill: 0.6 },
   },
 };
+const POND: { day: Mood; night: Mood } = {
+  day: { top: 0xf2b45e, low: 0x9c5a24, fog: 0xd98f42, sky: 0xffe6b8, ground: 0x8a4a22, sun: 0xfff3d6, sunPower: 2.4, fill: 1.8 },
+  night: MOODS.water.night,
+};
 const FLOOR_Y = { water: -1.9, land: 0 } as const;
 const REACH = 34;
 
@@ -39,7 +43,8 @@ export class Stage {
   private nightGoal = 0;
   private time = 0;
 
-  constructor(readonly renderer: WebGLRenderer) {
+  /** In the pond of the cell stage there is no floor, only warm water. */
+  constructor(readonly renderer: WebGLRenderer, private readonly pond = false) {
     this.scene.fog = this.fog;
 
     this.sun.castShadow = true;
@@ -79,10 +84,12 @@ export class Stage {
     this.nightGoal = on ? 1 : 0;
   }
 
-  resize(width: number, height: number): void {
+  /** `lift` and `aside` move the picture up and to the right by this many pixels, away from the panels. */
+  resize(width: number, height: number, lift = 0, aside = 0): void {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / Math.max(1, height);
+    this.camera.setViewOffset(width, height, -aside, lift, width, height);
     this.camera.updateProjectionMatrix();
   }
 
@@ -107,7 +114,7 @@ export class Stage {
   }
 
   private applyMood(): void {
-    const { day, night } = MOODS[this.form], k = this.night;
+    const { day, night } = this.pond && this.form === 'water' ? POND : MOODS[this.form], k = this.night;
     const c = (a: number, b: number) => new Color(a).lerp(new Color(b), k);
     nightUniform.value = k;
     this.fog.color.copy(c(day.fog, night.fog));
@@ -200,6 +207,7 @@ export class Stage {
 
   private buildWater(): Group {
     const g = new Group();
+    if (this.pond) return g;
     const weed = new ConeGeometry(0.09, 1.6, 5, 4);
     weed.translate(0, 0.75, 0);
     const p = weed.attributes.position!;

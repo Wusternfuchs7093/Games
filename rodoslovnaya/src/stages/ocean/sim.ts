@@ -53,6 +53,8 @@ export class OceanSim implements StageModule<OceanSave> {
   health = 1;
   stamina: number = S.stamina;
   limit: number = PRESSURE.startLimit;
+  /** For checks: nothing hurts. */
+  immortal = false;
   near = 0;
   time = 0;
   /** Seconds of the current dash left. */
@@ -236,7 +238,7 @@ export class OceanSim implements StageModule<OceanSave> {
     this.hurtAgo += dt;
     if (this.depth > this.limit - PRESSURE.band) this.near = Math.min(PRESSURE.adaptTime, this.near + dt);
     if (this.depth > this.limit) {
-      this.health -= PRESSURE.damage * dt;
+      if (!this.immortal) this.health -= PRESSURE.damage * dt;
       this.hurtAgo = Math.min(this.hurtAgo, S.regenDelay - 1);
     } else if (this.hurtAgo > S.regenDelay) {
       const slime = this.lineage.genome.parts.filter((q) => q.kind === 'healingSlime').reduce((s, q) => s + power(q), 0);
@@ -381,7 +383,7 @@ export class OceanSim implements StageModule<OceanSave> {
   }
 
   private wound(amount: number): void {
-    this.health -= amount;
+    if (!this.immortal) this.health -= amount;
     this.hurtAgo = 0;
     this.events.push({ kind: 'hurt', amount });
   }
