@@ -100,6 +100,9 @@ const DARK = srgb(0x2a2024);
 const FLESH = srgb(0xb4524a);
 const INK = srgb(0x2c2a45);
 const MINT = srgb(0xa9e6cf);
+const SPARK = srgb(0xffe45c);
+const VENOM = srgb(0x9bd42e);
+const BRUISE = srgb(0x6b3a7c);
 
 /** Builds the finest mesh that still fits the triangle budget. */
 export function sculpt(g: Genome, opt: SculptOptions): BodyData {
@@ -111,7 +114,7 @@ export function sculpt(g: Genome, opt: SculptOptions): BodyData {
 }
 
 /** Small parts nobody can see from afar. */
-const MINOR: ReadonlySet<PartGene['kind']> = new Set(['gills', 'whiskers', 'simpleMouth', 'herbivoreMouth', 'inkSac']);
+const MINOR: ReadonlySet<PartGene['kind']> = new Set(['gills', 'whiskers', 'simpleMouth', 'herbivoreMouth', 'inkSac', 'sucker', 'jet', 'poison', 'electro']);
 
 function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
   const shape = new BodyShape(g);
@@ -321,7 +324,7 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
       const disc = (out: number, w: number, h: number, depth: number, rows: number, sides: number, paint: Paint, bone: number, dx = 0, dy = 0) =>
         clay.blob(add(add(add(e.c, e.look, r * out), e.x, r * dx), e.y, r * dy), scale(e.x, r * w), scale(e.y, r * h), scale(e.look, r * depth), rows, sides, paint, b(bone));
       disc(0, 1, 1, 1, n(8, 2), n(13, 5), flat(EYE_WHITE), 0);
-      if (near) disc(0.72, 0.76, 0.76, 0.28, 4, 13, flat(mix(glowRgb, srgb(0xffb020), 0.4), 0.3 * gp), 0);
+      if (near) disc(0.72, 0.76, 0.76, 0.2, 4, 13, flat(mix(glowRgb, srgb(0xffb020), 0.4), 0.3 * gp), 0);
       disc(0.9, 0.6, 0.66, near ? 0.2 : 0.3, n(4, 2), n(12, 4), flat(DARK), 1);
       if (near) {
         disc(1.08, 0.15, 0.17, 0.07, 3, 7, flat(EYE_WHITE, 0.4), 1, -0.16 * side, 0.2);
@@ -683,6 +686,71 @@ function sculptAt(g: Genome, opt: SculptOptions, quality: number): BodyData {
           ], (q) => ({ c: mix(shade(accent, 0.75), mix(accent, glowRgb, 0.35), smooth(0.2, 0.9, q)), g: smooth(0.7, 1, q) * gp * 0.7 }), bindAt(t));
         }
         anchor(p, add(f.o, f.n, k * 0.35 * f.r), k * (0.1 + 0.35 * f.r));
+        break;
+      }
+      case 'jet': {
+        // A muscular funnel that spits water backwards.
+        const r = k * (0.05 + 0.2 * f.r), out = unit(add(scale(f.f, -1), f.n, 0.42));
+        both(p, () => {
+          const c = add(f.o, f.n, r * 0.35), m = n(8, 2), pts: V3[] = [], rs: number[] = [];
+          for (let i = 0; i <= m; i++) {
+            const u = i / m;
+            pts.push(add(add(c, f.f, r * 0.7), out, r * 3 * u));
+            rs.push(r * (0.3 + 0.72 * Math.sin(Math.min(1, u * 1.7) * 1.57) - 0.42 * smooth(0.45, 0.85, u) + 0.4 * smooth(0.82, 1, u)));
+          }
+          clay.tube(pts, rs, n(13, 5), (u) => ({ c: mix(shade(accent, 0.75 + 0.3 * Math.max(0, Math.sin(u * 32))), shade(mix(accent, EYE_WHITE, 0.45), 1), smooth(0.8, 0.92, u)), g: smooth(0.9, 1, u) * gp * 0.4 }), f.bind);
+          const end = pts[m]!, a1 = unit(cross(out, f.s)), a2 = cross(out, a1);
+          clay.blob(end, scale(a1, r * 0.62), scale(a2, r * 0.62), scale(out, r * 0.1), n(4, 2), n(11, 5), flat(DARK), f.bind);
+        });
+        anchor(p, add(add(f.o, f.n, r * 0.6), f.f, -r), r * 1.5);
+        break;
+      }
+      case 'electro': {
+        // Rods with charged balls on a dark pad.
+        const r = k * (0.05 + 0.22 * f.r), rods = near ? 2 + p.level : 2;
+        both(p, () => {
+          clay.blob(add(f.o, f.n, r * 0.06), scale(f.s, r * 0.95), scale(f.f, r * 1.35), scale(f.n, r * 0.36), n(6, 2), n(13, 5), flat(shade(INK, 1.3)), f.bind);
+          for (let i = 0; i < rods; i++) {
+            const u = rods === 1 ? 0 : (i / (rods - 1) - 0.5) * 2, o = add(f.o, f.f, u * r * 0.85), dir = unit(add(f.n, f.f, u * 0.5)), len = r * (1.35 - 0.3 * Math.abs(u));
+            const pts = [0, 0.35, 0.7, 1].map((q) => add(o, dir, len * q));
+            clay.tube(pts, [0.24, 0.17, 0.13, 0.1].map((q) => q * r), n(7, 3), (q) => ({ c: mix(shade(INK, 1.4), SPARK, smooth(0.3, 0.9, q)), g: 0.5 * q }), f.bind);
+            const ball = r * 0.3;
+            clay.blob(add(o, dir, len + ball * 0.4), scale(f.s, ball), scale(f.f, ball), scale(f.n, ball), n(6, 2), n(9, 4), flat(SPARK, 0.8), f.bind);
+          }
+        });
+        anchor(p, add(f.o, f.n, r * 0.8), r * 1.3);
+        break;
+      }
+      case 'poison': {
+        // Swollen warts with dark mouths.
+        const r = k * (0.04 + 0.2 * f.r), warts: [number, number, number][] = [[0, 0, 1], [0.95, 0.35, 0.62], [-0.8, 0.6, 0.55], [0.2, -1, 0.58], [-0.75, -0.6, 0.42], [0.95, -0.65, 0.36]];
+        both(p, () => {
+          for (const [x, y, q] of warts.slice(0, near ? 3 + p.level : 2)) {
+            const c = add(add(add(f.o, f.s, x * r), f.f, y * r), f.n, r * (0.3 * q - 0.12 * Math.hypot(x, y)));
+            clay.blob(c, scale(f.s, r * q * 0.85), scale(f.f, r * q * 0.85), scale(f.n, r * q * 0.95), n(8, 3), n(12, 5), (u) => ({ c: mix(VENOM, BRUISE, smooth(0.35, 0.8, u)), g: (1 - smooth(0, 0.4, u)) * 0.35 }), f.bind);
+            if (near) clay.blob(add(c, f.n, r * q * 0.88), scale(f.s, r * q * 0.27), scale(f.f, r * q * 0.27), scale(f.n, r * q * 0.12), 4, 8, flat(shade(BRUISE, 0.45)), f.bind);
+          }
+        });
+        anchor(p, add(f.o, f.n, r * 0.5), r * 1.3);
+        break;
+      }
+      case 'sucker': {
+        // A cup on a short arm that points forward.
+        const r = k * (0.05 + 0.24 * f.r), out = unit(add(f.n, f.f, 0.9));
+        both(p, () => {
+          const a1 = unit(cross(out, [0, 1, 0.01])), a2 = cross(out, a1), c = add(f.o, out, r * 1.05), m = n(16, 6);
+          clay.tube([add(f.o, out, -r * 0.2), add(f.o, out, r * 0.35), add(f.o, out, r * 0.8), c], [0.5, 0.36, 0.5, 0.8].map((q) => q * r), n(11, 5), (u) => ({ c: mix(shade(base, 0.9), FLESH, u), g: 0 }), f.bind);
+          if (near) {
+            const rim = Array.from({ length: m }, (_, i) => { const a = (i / m) * Math.PI * 2; return add(add(c, a1, Math.cos(a) * r * 0.8), a2, Math.sin(a) * r * 0.8); });
+            clay.tube(rim, rim.map(() => r * 0.2), 7, flat(mix(FLESH, EYE_WHITE, 0.45)), f.bind, true);
+            for (let i = 0; i < 4 + p.level; i++) {
+              const a = (i / (4 + p.level)) * Math.PI * 2, d = add(scale(a1, Math.cos(a)), a2, Math.sin(a));
+              cone(f, add(add(c, d, r * 0.62), out, r * 0.05), unit(add(out, d, -0.7)), [0, 0, 0], r * 0.42, r * 0.11, boneFade());
+            }
+          }
+          clay.blob(add(c, out, r * 0.02), scale(a1, r * 0.72), scale(a2, r * 0.72), scale(out, r * 0.1), n(4, 2), n(12, 5), flat(DARK), f.bind);
+        });
+        anchor(p, add(f.o, out, r * 0.9), r * 1.1);
         break;
       }
       case 'chameleon':

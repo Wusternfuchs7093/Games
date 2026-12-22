@@ -15,12 +15,17 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('every button is big enough, on the screen and free', async ({ page }) => {
-  for (const m of ['body', 'parts', 'paint']) {
+  for (const m of ['body', 'parts', 'upgrade', 'paint']) {
     await page.tap(`#mode-${m}`);
     await page.waitForTimeout(60);
     expect(await badButtons(page), m).toEqual([]);
   }
   await page.tap('#mode-parts');
+  for (const c of ['mouth', 'attack', 'defence', 'senses', 'move']) {
+    await page.tap(`#cat-${c}`);
+    expect(await page.locator('.card').count(), c).toBeGreaterThan(1);
+    expect(await badButtons(page), c).toEqual([]);
+  }
   await page.locator('#part-fins').tap();
   await page.waitForTimeout(60);
   expect(await badButtons(page), 'inspector').toEqual([]);
@@ -44,14 +49,17 @@ test('fingers pull the nose, bend the back and undo', async ({ page, touch }) =>
   await expect.poll(async () => (await state(page)).genome).toEqual(a.genome);
 });
 
-test('two fingers on the body make it thicker, a sideways swipe turns the camera', async ({ page, touch }) => {
+test('two fingers bring the body closer, a sideways swipe turns the camera', async ({ page, touch }) => {
   const a = await state(page), p = await locate(page, { vertebra: 2 });
   await touch.send('touchStart', [{ x: p.x - 20, y: p.y }]);
   await touch.send('touchStart', [{ x: p.x - 20, y: p.y }, { x: p.x + 20, y: p.y }]);
   for (let i = 1; i <= 6; i++) await touch.send('touchMove', [{ x: p.x - 20 - i * 2, y: p.y }, { x: p.x + 20 + i * 2, y: p.y }]);
   await touch.send('touchEnd', []);
   const b = await state(page);
-  expect(b.genome.spine[2].r).toBeGreaterThan(a.genome.spine[2].r * 1.2);
+  expect(b.distance).toBeLessThan(a.distance * 0.85);
+  expect(b.genome).toEqual(a.genome);
+  await page.tap('#zoom-out');
+  await expect.poll(async () => (await state(page)).distance).toBeGreaterThan(b.distance);
   await touch.drag(p, { x: p.x + 70, y: p.y });
   expect((await state(page)).genome).toEqual(b.genome);
   // A tap chooses a place, the slider changes only it.
@@ -61,8 +69,20 @@ test('two fingers on the body make it thicker, a sideways swipe turns the camera
   await expect.poll(async () => { const s = await state(page); return s.spot !== null || s.selected !== null; }).toBe(true);
 });
 
+test('an upgrade costs what the button says and the slider grows the body', async ({ page, touch }) => {
+  await page.tap('#mode-upgrade');
+  const a = await state(page), up = page.locator('.card.grow button').first(), price = parseInt((await up.locator('b').textContent())!);
+  await up.tap();
+  await expect.poll(async () => (await state(page)).dna).toBe(a.dna - price);
+  await page.tap('#mode-body');
+  const b = await state(page), at = await middle(page, '#body-size');
+  await touch.drag(at, { x: at.x + 45, y: at.y });
+  await expect.poll(async () => span(await state(page) as never)).toBeGreaterThan(span(b as never) + 0.1);
+});
+
 test('a card is pulled onto the body, moved and thrown away', async ({ page, touch }) => {
   await page.tap('#mode-parts');
+  await page.tap('#cat-attack');
   const { dna } = await state(page);
   await page.locator('#part-spikes').scrollIntoViewIfNeeded();
   await page.waitForTimeout(100);
@@ -90,8 +110,9 @@ test('a card is pulled onto the body, moved and thrown away', async ({ page, tou
 
 test('a swipe along the strip scrolls it and adds nothing', async ({ page, touch }) => {
   await page.tap('#mode-parts');
+  await page.tap('#cat-defence');
   await page.waitForTimeout(80);
-  const card = await middle(page, '#part-bigEyes');
+  const card = await middle(page, '.card:nth-of-type(2)');
   await touch.drag(card, { x: card.x - 200, y: card.y });
   await page.waitForTimeout(200);
   expect((await state(page)).canUndo).toBe(false);

@@ -6,6 +6,7 @@ import { drawPortrait } from '../render/thumbs';
 import type { GameSave, Slots } from '../save/db';
 import type { Diet, Lineage } from '../stages/stage';
 import { el } from '../ui/dom';
+import { EMBLEMS } from '../ui/emblems';
 import { ICONS } from '../ui/icons';
 import { canFullscreen, toggleFullscreen } from '../ui/screen';
 import { INTRO_LINES, MENU as M, PATHS, STAGE_NAMES } from '../ui/strings';
@@ -164,23 +165,21 @@ export class MenuApp {
   }
 
   private path(): HTMLElement[] {
-    const cards = DIETS.map((d) => el('button', { type: 'button', id: `path-${d}`, class: 'way', onpress: () => { this.diet = d; draw(); } },
-      el('span', { class: 'pic' }), el('strong', { text: PATHS[d].name }), el('small', { text: PATHS[d].info })));
-    const dots = CLAY.slice(0, 10).map((c, i) => el('button', { type: 'button', 'aria-label': `${M.colour} ${i + 1}`, style: `--c:#${c.toString(16).padStart(6, '0')}`, onpress: () => { this.colour = i; paint(); } }));
-    const draw = () => {
+    const cards = DIETS.map((d) => el('button', { type: 'button', id: `path-${d}`, class: `way ${d}`, onpress: () => { this.diet = d; paint(); } },
+      el('span', { class: 'pic', html: EMBLEMS[d] }), el('strong', { text: PATHS[d].name }), el('small', { text: PATHS[d].info })));
+    const dots = CLAY.slice(0, 8).map((c, i) => el('button', { type: 'button', 'aria-label': `${M.colour} ${i + 1}`, style: `--c:#${c.toString(16).padStart(6, '0')}`, onpress: () => { this.colour = i; paint(); } }));
+    const look = el('div', { class: 'look', role: 'img', 'aria-label': M.newborn });
+    const paint = () => {
       cards.forEach((c, i) => c.setAttribute('aria-pressed', String(DIETS[i] === this.diet)));
       dots.forEach((c, i) => c.setAttribute('aria-pressed', String(i === this.colour)));
-    };
-    const paint = () => {
-      cards.forEach((c, i) => c.querySelector('.pic')!.replaceChildren(drawPortrait(this.renderer, cellGenome(DIETS[i]!, CLAY[this.colour]), CARD, 260, 130)));
+      look.replaceChildren(drawPortrait(this.renderer, cellGenome(this.diet, CLAY[this.colour]), CARD, 300, 208));
       this.resize();
-      draw();
     };
     paint();
     const name = el('input', { type: 'text', id: 'kin-name', maxlength: '18', placeholder: M.kinName, 'aria-label': M.kinName, autocomplete: 'off', enterkeyhint: 'done' });
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); });
     return [this.top(M.path), el('div', { class: 'row' }, ...cards),
-      el('footer', {}, name, el('div', { class: 'swatches', role: 'group', 'aria-label': M.colour }, ...dots),
+      el('footer', {}, look, name, el('div', { class: 'swatches', role: 'group', 'aria-label': M.colour }, ...dots),
         this.button('begin', M.begin, () => {
           const slot = this.free();
           if (slot < 0) return this.show('slots');

@@ -98,8 +98,10 @@ export class Face {
       pose.rot[ball]!.copy(q0).multiply(turn);
       const pupil = eyeBone(e.index, 1);
       pose.rot[pupil]!.copy(pose.rot[ball]!);
-      pose.pos[pupil]!.copy(look).multiplyScalar(e.r * PUPIL_OUT).applyQuaternion(pose.rot[pupil]!).add(centre);
-      pose.scale[pupil]!.setScalar(clamp(this.pupil.value, 0.35, 1.5));
+      // A wide pupil sinks a little, otherwise its edge would come through the lids.
+      const wide = clamp(this.pupil.value, 0.35, 1.3);
+      pose.pos[pupil]!.copy(look).multiplyScalar(e.r * (PUPIL_OUT - 0.6 * Math.max(0, wide - 0.95))).applyQuaternion(pose.rot[pupil]!).add(centre);
+      pose.scale[pupil]!.setScalar(wide);
 
       const u = Math.max(-6, this.upper.value) * (1 - shut) - 6 * shut;
       const l = Math.min(6, this.lower.value) * (1 - shut) - 6 * shut;

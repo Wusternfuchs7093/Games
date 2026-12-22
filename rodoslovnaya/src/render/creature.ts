@@ -14,8 +14,9 @@ export const nightUniform = { value: 0 };
 let clayMaterial: MeshStandardMaterial | null = null;
 
 /** Matte clay with fine finger marks. One material serves every creature. */
-export function getClay(): MeshStandardMaterial {
-  if (clayMaterial) return clayMaterial;
+export function getClay(): MeshStandardMaterial { return clayMaterial ??= makeClay(); }
+
+function makeClay(): MeshStandardMaterial {
   const m = new MeshStandardMaterial({ vertexColors: true, roughness: 0.58, metalness: 0 });
   m.onBeforeCompile = (s) => {
     s.uniforms['uNight'] = nightUniform;
@@ -47,7 +48,6 @@ export function getClay(): MeshStandardMaterial {
         }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vGlow * (0.12 + 0.95 * uNight);\n{ float rim = pow(1.0 - saturate(dot(normalize(vViewPosition), normal)), 3.0); totalEmissiveRadiance += (diffuseColor.rgb * 0.55 + 0.08) * rim * (1.0 - 0.6 * uNight); }');
   };
-  clayMaterial = m;
   return m;
 }
 
@@ -83,6 +83,7 @@ export class Creature {
   private readonly skeleton: Skeleton;
   private readonly near: SkinnedMesh;
   private readonly far: SkinnedMesh | null;
+  private veil: MeshStandardMaterial | null = null;
   /** Rotation of the whole body, for diving. */
   pitch = 0;
   roll = 0;
@@ -119,6 +120,19 @@ export class Creature {
     return m;
   }
 
+  /** 1 is solid, 0 is invisible. A fading body gets a material of its own. */
+  fade(alpha: number): void {
+    if (alpha > 0.97 && !this.veil) return;
+    if (!this.veil) {
+      this.veil = makeClay();
+      this.veil.transparent = true;
+      this.near.material = this.veil;
+    }
+    this.veil.opacity = alpha;
+    this.near.castShadow = alpha > 0.5;
+    this.near.visible = alpha > 0.02;
+  }
+
   setFar(far: boolean): void {
     if (!this.far) return;
     this.far.visible = far;
@@ -151,6 +165,7 @@ export class Creature {
     if (!this.options.breed) this.near.geometry.dispose();
     this.far?.geometry.dispose();
     this.skeleton.dispose();
+    this.veil?.dispose();
     this.root.removeFromParent();
   }
 }

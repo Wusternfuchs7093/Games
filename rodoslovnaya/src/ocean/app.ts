@@ -46,10 +46,8 @@ export class OceanApp {
   private readonly nestButton: HTMLButtonElement;
   private readonly pointers = new Map<number, { x: number; y: number; far: number }>();
   private slowHud = 0;
-  private first: boolean;
 
   constructor(renderer: WebGLRenderer, lineage: Lineage, saved: OceanSave | null, private readonly hooks: OceanHooks) {
-    this.first = saved === null;
     this.sim.init(lineage, saved ?? undefined);
     this.view = new OceanView(renderer, this.sim);
     const { signal } = this.stop;
@@ -84,7 +82,7 @@ export class OceanApp {
       el('div', { class: 'corner' }, this.nestButton, menuButton),
       this.stick.root, this.lift.root, bite, dash);
     this.hud = new Hud(renderer, this.root, signal, {
-      frame: (dt) => this.step(dt), resize: (w, h) => this.view.resize(w, h), save: hooks.save, menu: hooks.menu, letGo: () => this.letGo(),
+      frame: (dt) => this.step(dt), resize: (w, h) => this.view.resize(w, h), save: hooks.save, menu: hooks.menu, letGo: () => this.letGo(), help: O.help,
     });
     this.bindTouch();
   }
@@ -104,8 +102,6 @@ export class OceanApp {
   start(kind: 'born' | 'return'): void {
     this.hud.start();
     if (kind === 'born') this.view.born();
-    this.hud.hints(this.first && kind === 'born' ? O.hints : []);
-    this.first = false;
   }
 
   /** The screen sleeps while the editor is open. */

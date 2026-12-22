@@ -2,7 +2,7 @@ import { BODY } from '../config/body';
 import { EDITOR } from '../config/editor';
 import { PARTS, PART_LIST, PART_RULES, type PartKind } from '../config/parts';
 import { clamp } from '../core/math';
-import { partPrice, visitCost } from '../genome/economy';
+import { visitCost } from '../genome/economy';
 import { canCarry, centreSpine, cloneGenome, complexity, makePart, placePart, relaxSpine } from '../genome/genome';
 import { randomGenome } from '../genome/random';
 import { resampleSpine } from '../genome/start';
@@ -121,16 +121,17 @@ export class EditorSession {
     else this.apply(cut);
   }
 
-  setLevel(uid: number, level: Level): Outcome {
-    return this.apply((g) => { const p = g.parts.find((q) => q.uid === uid); if (p) p.level = level; });
+  /** Level of a kind of part. All parts of one kind share it. */
+  levelOf(kind: PartKind): Level { return levelIn(this.genome, kind); }
+
+  setLevel(kind: PartKind, level: Level): Outcome {
+    return this.apply((g) => { for (const p of g.parts) if (p.kind === kind) p.level = level; });
   }
 
-  /** Price of moving a part to another level. */
-  levelCost(p: PartGene, level: Level): number {
+  /** Price of moving all parts of one kind to another level. */
+  levelCost(kind: PartKind, level: Level): number {
     const g = cloneGenome(this.genome);
-    const q = g.parts.find((x) => x.uid === p.uid);
-    if (!q) return partPrice(p, level);
-    q.level = level;
+    for (const p of g.parts) if (p.kind === kind) p.level = level;
     return visitCost(this.baseline, g) - visitCost(this.baseline, this.genome);
   }
 
@@ -169,11 +170,16 @@ export class EditorSession {
     relaxSpine(spine, i);
   }
 
-  /** Makes a place thicker or thinner, softly fading to the sides. Call inside a gesture. */
-  fatten(i: number, k: number): void {
+  /** Length of the body and what this stage allows. */
+  get length(): number { const s = this.genome.spine; return s[0]!.z - s[s.length - 1]!.z; }
+  get lengths(): { min: number; max: number } { return this.room; }
+
+  /** Makes the whole body bigger or smaller and keeps its proportions. Call inside a gesture. */
+  resize(length: number): void {
     this.restart();
-    this.genome.spine.forEach((v, q) => { v.r *= k ** Math.exp(-0.9 * (q - i) ** 2); });
-    relaxSpine(this.genome.spine, i);
+    const { min, max } = this.room, k = clamp(length, min, max) / this.length;
+    for (const v of this.genome.spine) { v.z *= k; v.y *= k; v.r *= k; }
+    relaxSpine(this.genome.spine);
   }
 
   /** Sets thickness or width of one place, or of the whole body when `i` is null. Call inside a gesture. */
@@ -214,14 +220,18 @@ export class EditorSession {
   }
 }
 
+const levelIn = (g: Genome, kind: PartKind): Level => g.parts.reduce<Level>((m, p) => (p.kind === kind && p.level > m ? p.level : m), 1);
+
 function insert(g: Genome, kind: PartKind, t?: number, a?: number): Outcome {
-  const d = PARTS[kind];
+  const d = PARTS[kind], level = levelIn(g, kind);
   if (d.slot) g.parts = g.parts.filter((p) => PARTS[p.kind].slot !== d.slot);
   if (g.parts.filter((p) => p.kind === kind).length >= d.max) return no('count');
   if (complexity(g) + d.complexity > PART_RULES.complexityLimit) return no('complexity');
   if (!canCarry(g, kind)) return no('count');
   const spot = t ?? freeSpot(g, kind);
-  g.parts.push(makePart(g, kind, spot, a));
+  const part = makePart(g, kind, spot, a);
+  part.level = level;
+  g.parts.push(part);
   return OK;
 }
 

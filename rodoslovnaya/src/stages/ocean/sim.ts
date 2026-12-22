@@ -2,9 +2,10 @@ import { steer } from '../../body/drive';
 import { DIET, FOOD, OCEAN, PREDATOR, PRESSURE, SWIMMER as S, type FoodKind } from '../../config/ocean';
 import { EFFECTS } from '../../config/parts';
 import { angleDelta, clamp, damp } from '../../core/math';
-import { computeStats, power, type Stats } from '../../genome/stats';
+import { computeStats, mouthPower, power, type Stats } from '../../genome/stats';
 import type { Genome } from '../../genome/types';
 import type { Lineage, StageModule, StageResult } from '../stage';
+import { armsOf, type Arms } from '../cell/arms';
 import { flowAt } from './currents';
 import { foodAround, type Food } from './food';
 import { Predator } from './predator';
@@ -47,6 +48,7 @@ export type Target = { kind: 'food'; food: Food } | { kind: 'predator' };
 export class OceanSim implements StageModule<OceanSave> {
   lineage!: Lineage;
   stats!: Stats;
+  arms!: Arms;
   readonly player = { x: 0, y: 0, z: 0, heading: 0, speed: 0, turn: 0, vy: 0, pitch: 0, tilt: 0 };
   readonly input: OceanInput = { move: { x: 0, y: 0 }, lift: 0, heading: 0, pitch: 0, dash: false, bite: false };
   predator = new Predator();
@@ -78,6 +80,7 @@ export class OceanSim implements StageModule<OceanSave> {
   init(lineage: Lineage, saved?: OceanSave): void {
     this.lineage = lineage;
     this.stats = computeStats(lineage.genome, 'water');
+    this.arms = armsOf(lineage.genome);
     this.health = this.stats.health;
     this.toNest();
     if (saved) {
@@ -127,6 +130,7 @@ export class OceanSim implements StageModule<OceanSave> {
     this.lineage.dna = dna;
     this.lineage.generation++;
     this.stats = computeStats(genome, 'water');
+    this.arms = armsOf(genome);
     if (this.near >= PRESSURE.adaptTime && this.limit < OCEAN.maxDepth) {
       this.limit = Math.min(OCEAN.maxDepth, this.limit + PRESSURE.step);
       this.events.push({ kind: 'adapted' });
@@ -166,8 +170,9 @@ export class OceanSim implements StageModule<OceanSave> {
     this.staminaWait -= dt;
     if (this.staminaWait < 0) this.stamina = Math.min(S.stamina, this.stamina + S.staminaRegen * dt);
     if (input.dash && this.dash === 0 && !this.airborne) {
-      if (this.stamina >= S.dashCost) {
-        this.stamina -= S.dashCost;
+      const cost = S.dashCost * (1 - EFFECTS.jetSaving * 0.7 * this.arms.jet);
+      if (this.stamina >= cost) {
+        this.stamina -= cost;
         this.staminaWait = S.staminaDelay;
         this.dash = S.dashTime;
         this.events.push({ kind: 'dash' });
@@ -306,7 +311,7 @@ export class OceanSim implements StageModule<OceanSave> {
     const def = FOOD[f.kind];
     const mouth = this.lineage.genome.parts.find((q) => q.kind === 'simpleMouth' || q.kind === 'herbivoreMouth' || q.kind === 'predatorJaw')?.kind;
     const diet = DIET[(mouth ?? 'none') as keyof typeof DIET];
-    const dna = f.kind === 'crystal' ? def.dna : Math.max(1, Math.round(def.dna * (def.meat ? diet.meat : diet.plant)));
+    const dna = f.kind === 'crystal' ? def.dna : Math.max(1, Math.round(def.dna * (def.meat ? diet.meat : diet.plant) * mouthPower(this.lineage.genome)));
     this.lineage.dna += dna;
     this.health = Math.min(this.stats.health, this.health + def.heal);
     this.eaten.set(f.id, this.time + def.respawn);
@@ -348,7 +353,10 @@ export class OceanSim implements StageModule<OceanSave> {
       p.x += Math.sin(q.heading) * 0.4;
       p.z += Math.cos(q.heading) * 0.4;
       pushOut(p, S.radius);
-      if (this.lineage.genome.parts.some((g) => g.kind === 'spikes')) q.hurt(damage * EFFECTS.spikesReturn);
+      const { spikes, poison, electro } = this.arms;
+      // Whoever bites pays for it.
+      const back = damage * EFFECTS.spikesReturn * spikes.reduce((m, s) => Math.max(m, s.power), 0) + EFFECTS.venom * poison + EFFECTS.zap * 0.5 * electro;
+      if (back > 0) q.hurt(back);
     }
     if (q.state !== was) {
       if (q.state === 'alert') this.events.push({ kind: 'noticed' });
@@ -371,6 +379,7 @@ export class OceanSim implements StageModule<OceanSave> {
         }
       } else if (this.target && Math.hypot(q.x - m.x, q.y - m.y, q.z - m.z) < S.biteReach + PREDATOR.size * 0.7) {
         q.hurt(this.stats.bite);
+        this.health = Math.min(this.stats.health, this.health + this.stats.bite * EFFECTS.drain * this.arms.sucker);
         hit = true;
       }
       this.events.push({ kind: 'bite', hit });

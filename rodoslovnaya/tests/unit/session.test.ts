@@ -58,6 +58,21 @@ describe('editor session', () => {
     expect(s.dna).toBe(400);
   });
 
+  it('one upgrade serves all copies of a part and is undone in one step', () => {
+    const s = open(900);
+    s.add('spikes', 0.4, 1);
+    expect(s.setLevel('spikes', 2).ok).toBe(true);
+    s.add('spikes', 0.7, 1);
+    expect(s.genome.parts.filter((p) => p.kind === 'spikes').map((p) => p.level)).toEqual([2, 2]);
+    const { dna } = s, cost = s.levelCost('spikes', 3);
+    expect(cost).toBeGreaterThan(0);
+    s.setLevel('spikes', 3);
+    expect(s.dna).toBe(dna - cost);
+    s.undo();
+    expect(s.levelOf('spikes')).toBe(2);
+    expect(s.dna).toBe(dna);
+  });
+
   it('cancels a gesture completely', () => {
     const s = open();
     s.begin();

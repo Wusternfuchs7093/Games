@@ -231,6 +231,10 @@ class Game {
       if (!(stage instanceof CellApp)) return this.say(DEV.noNext);
       stage.sim.setProgress(1);
       stage.finish();
+    } else if (c === 'meteor' || c === 'leader') {
+      if (!(stage instanceof CellApp)) return this.say(DEV.onlyCell);
+      if (c === 'meteor') stage.sim.dropMeteor();
+      else if (!stage.sim.callLeader(true)) return this.say(DEV.allFound);
     } else if (stage instanceof OceanApp) stage.sim.limit = OCEAN.maxDepth;
     else return this.say(DEV.onlyOcean);
     this.store();

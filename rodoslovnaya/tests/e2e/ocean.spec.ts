@@ -51,6 +51,7 @@ test('the nest opens the editor and lets a new generation out', async ({ page })
   await page.waitForTimeout(200);
   expect((await state(page)).place).toBe('editor');
   await page.tap('#mode-parts');
+  await page.tap('#cat-move');
   await page.locator('#part-sail').tap();
   await page.waitForTimeout(100);
   await page.tap('#finish');

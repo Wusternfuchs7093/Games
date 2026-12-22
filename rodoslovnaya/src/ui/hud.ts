@@ -11,6 +11,8 @@ export interface HudHooks {
   menu(): void;
   /** Every finger counts as lifted. */
   letGo(): void;
+  /** Short rules for those who ask. */
+  help: readonly string[];
 }
 
 /** Parts that every playable stage shares: frame loop, pause, messages, autosave, softer picture on slow phones. */
@@ -20,15 +22,13 @@ export class Hud {
   /** Freezes the game under a dialog of the stage itself. */
   hold = false;
   private readonly toastBox = el('div', { class: 'toast', role: 'alert' });
-  private readonly hintBox = el('div', { class: 'hint gone', role: 'status' });
+  private readonly rules: HTMLElement;
   private readonly veil = el('div', { class: 'veil' });
   private readonly pops = el('div', { class: 'pops' });
   private readonly speed = el('p');
   private readonly menu: HTMLElement;
   private readonly watcher: ResizeObserver;
   private toastTimer = 0;
-  private hintTimer = 0;
-  private queue: string[] = [];
   private raf = 0;
   private last = 0;
   private sinceSave = 0;
@@ -40,9 +40,14 @@ export class Hud {
     this.menu = el('div', { class: 'menu', role: 'dialog', 'aria-label': O.menu },
       el('div', {}, el('h2', { text: O.pause }), this.speed,
         el('button', { type: 'button', id: 'resume', class: 'wide primary', text: O.resume, onpress: () => this.pause(false) }),
+        el('button', { type: 'button', id: 'how', class: 'wide', text: O.how, onpress: () => this.explain(true) }),
         el('button', { type: 'button', id: 'to-menu', class: 'wide', text: T.toMenu, onpress: () => { hooks.save(); hooks.menu(); } })));
+    this.rules = el('div', { class: 'wide-card' }, el('h2', { text: O.how }), el('ul', {}, ...hooks.help.map((text) => el('li', { text }))),
+      el('button', { type: 'button', id: 'how-close', class: 'wide primary', text: O.gotIt, onpress: () => this.explain(false) }));
+    this.menu.append(this.rules);
+    this.explain(false);
     this.menu.hidden = true;
-    root.append(this.veil, this.pops, this.hintBox, this.toastBox, this.menu);
+    root.append(this.veil, this.pops, this.toastBox, this.menu);
     this.watcher = new ResizeObserver(() => this.resize());
     this.watcher.observe(root);
     document.addEventListener('visibilitychange', () => {
@@ -75,7 +80,6 @@ export class Hud {
   sleep(): void {
     this.running = false;
     cancelAnimationFrame(this.raf);
-    clearTimeout(this.hintTimer);
     this.hooks.letGo();
   }
 
@@ -85,8 +89,14 @@ export class Hud {
     this.watcher.disconnect();
   }
 
+  private explain(on: boolean): void {
+    (this.menu.firstElementChild as HTMLElement).hidden = on;
+    this.rules.hidden = !on;
+  }
+
   pause(on: boolean): void {
     this.paused = on;
+    this.explain(false);
     this.menu.hidden = !on;
     if (!on) return;
     this.speed.textContent = O.frames(this.fps);
@@ -140,8 +150,8 @@ export class Hud {
     this.veil.classList.add(cls);
   }
 
-  pop(text: string, x: number, y: number): void {
-    const e = el('b', { text });
+  pop(text: string, x: number, y: number, cls = ''): void {
+    const e = el('b', { text, class: cls });
     e.style.left = `${x}px`;
     e.style.top = `${y}px`;
     e.addEventListener('animationend', () => e.remove());
@@ -155,19 +165,5 @@ export class Hud {
     this.toastBox.classList.add('on');
     clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => this.toastBox.classList.remove('on'), ms);
-  }
-
-  hints(list: readonly string[]): void {
-    this.queue = [...list];
-    this.nextHint();
-  }
-
-  private nextHint(): void {
-    clearTimeout(this.hintTimer);
-    const text = this.queue.shift();
-    this.hintBox.classList.toggle('gone', !text);
-    if (!text) return;
-    this.hintBox.textContent = text;
-    this.hintTimer = window.setTimeout(() => this.nextHint(), 6000);
   }
 }

@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { CELL } from '../../src/config/cell';
+import { CELL, CELL_FIGHT, CELL_FOOD, CELL_WORLD } from '../../src/config/cell';
 import { PARTS } from '../../src/config/parts';
-import { complexity } from '../../src/genome/genome';
+import { complexity, makePart } from '../../src/genome/genome';
 import { cellGenome, dietOf, newLineage, toFish } from '../../src/genome/start';
 import { sanitizeSave } from '../../src/save/db';
-import { CellSim } from '../../src/stages/cell/sim';
+import { armsOf, spikesAt } from '../../src/stages/cell/arms';
+import { CellSim, type Neighbour } from '../../src/stages/cell/sim';
+import { ownerOf } from '../../src/stages/cell/species';
+import type { PartKind } from '../../src/config/parts';
 import type { Diet } from '../../src/stages/stage';
 
 const STEP = 1 / 60;
@@ -64,6 +67,167 @@ describe('cell stage', () => {
     run(600, () => { sim.input.move = { x: Math.sin(sim.time * 0.3), y: Math.cos(sim.time * 0.2) }; sim.events.length = 0; });
     expect(Number.isFinite(sim.player.x + sim.player.z + sim.health)).toBe(true);
     expect(sim.cells.length + sim.bits.length + sim.toxins.length).toBeLessThan(90);
+  });
+});
+
+/** Empties the water, so that a test sees only what it puts there. */
+const lonely = () => {
+  (sim as unknown as { populate(): void }).populate = () => {};
+  sim.bits = []; sim.algae = []; sim.cells = []; sim.toxins = []; sim.murk = []; sim.events = [];
+};
+/** Puts one neighbour of this kind in front of the nose, `gap` away. */
+const put = (id: string, size: number, gap: number, heading: number, more: Partial<Neighbour> = {}): Neighbour => {
+  const maker = sim as unknown as { spawnCell(first: boolean): void };
+  for (let i = 0; i < 4000; i++) {
+    maker.spawnCell(true);
+    const c = sim.cells.pop()!;
+    if (c.species.id !== id) continue;
+    const p = sim.player;
+    Object.assign(c, { x: p.x + Math.sin(p.heading) * gap, z: p.z + Math.cos(p.heading) * gap, heading, size, full: 36, health: 36, timer: 99, leader: false, ...more });
+    sim.cells.push(c);
+    return c;
+  }
+  throw new Error(`${id} never appears`);
+};
+const wear = (...list: PartKind[]) => {
+  const g = structuredClone(sim.lineage.genome);
+  for (const k of list) g.parts.push(makePart(g, k));
+  sim.evolve(g, 0);
+};
+
+describe('food of a cell', () => {
+  it('takes time, slows down and falls out after a blow', () => {
+    open('meat');
+    lonely();
+    const drop = () => sim.bits.push({ id: 1, kind: 'meat', ...sim.mouth(), vx: 0, vz: 0, size: 0.3, phase: 0 });
+    drop();
+    run(0.1);
+    expect(sim.meal).not.toBeNull();
+    expect(sim.progress).toBe(0);
+    run(CELL_FOOD.meat.chew);
+    expect(kinds().filter((k) => k === 'chew').length).toBe(CELL_FOOD.meat.bites);
+    expect(kinds()).toContain('eat');
+    expect(sim.progress).toBeGreaterThan(0);
+    drop();
+    run(0.1);
+    put('burr', 1, 0.5, 0);
+    run(0.2);
+    expect(kinds()).toContain('hurt');
+    expect(kinds()).toContain('drop');
+  });
+
+  it('grows on algae only for those who eat plants', () => {
+    for (const diet of ['plant', 'meat'] as const) {
+      open(diet);
+      const a = sim.algae[0]!, node = a.nodes[0]!;
+      lonely();
+      sim.algae = [a];
+      Object.assign(sim.player, { x: node.x, z: node.z - 0.6, heading: 0 });
+      run(0.7);
+      expect(kinds().includes('eat'), diet).toBe(diet === 'plant');
+      expect(kinds().includes('refuse'), diet).toBe(diet === 'meat');
+    }
+  });
+});
+
+describe('fight of cells', () => {
+  it('a hunter shows its jump, misses who moved away and gets dizzy', () => {
+    open('meat');
+    lonely();
+    const c = put('snap', 1, 2.2, Math.PI, { mood: 'stalk', timer: 5 });
+    run(6);
+    expect(kinds()).toContain('windup');
+    expect(kinds()).toContain('hurt');
+
+    open('meat');
+    lonely();
+    const d = put('snap', 1, 2.2, Math.PI, { mood: 'windup', timer: CELL_FIGHT.windup });
+    run(CELL_FIGHT.windup - CELL_FIGHT.locked + 0.02);
+    sim.player.x += 1.6;
+    run(CELL_FIGHT.locked + CELL_FIGHT.lunge + 0.1);
+    expect(kinds()).not.toContain('hurt');
+    expect(d.mood).toBe('dazed');
+    expect(c).toBeDefined();
+  });
+
+  it('a bite from behind is stronger than head against head, and bites in a row grow', () => {
+    const first = (heading: number, mood: Neighbour['mood']) => {
+      open('meat');
+      lonely();
+      put('snap', 1, 1.05, heading, { mood });
+      run(0.05);
+      const hit = sim.events.find((e) => e.kind === 'hit');
+      return hit?.kind === 'hit' ? hit : null;
+    };
+    const back = first(0, 'stalk')!, front = first(Math.PI, 'stalk')!;
+    expect(back.crit).toBe(true);
+    expect(front.crit).toBe(false);
+    expect(back.damage).toBeGreaterThan(front.damage * 2);
+    expect(kinds()).toContain('clash');
+    expect(CELL_FIGHT.combo).toEqual([...CELL_FIGHT.combo].sort());
+  });
+
+  it('a shell stops teeth from the back, not from the head', () => {
+    const bite = (heading: number) => { open('meat'); lonely(); sim.setProgress(0.45); sim.cells = []; sim.events = []; const u = sim.unit; put('chest', u, 1.1 * u, heading); run(0.05); return kinds(); };
+    expect(bite(0)).toContain('block');
+    expect(bite(Math.PI)).not.toContain('block');
+  });
+
+  it('spikes guard only the side on which they grow', () => {
+    const g = cellGenome('meat'), p = makePart(g, 'spikes', 0.5, 1.45);
+    g.parts.push(p);
+    const a = armsOf(g);
+    expect(spikesAt(a, Math.PI / 2)).toBeGreaterThan(0);
+    expect(spikesAt(a, -Math.PI / 2)).toBeGreaterThan(0);
+    expect(spikesAt(a, 0)).toBe(0);
+  });
+
+  it('gives a dash only to the owner of a jet and a discharge only to the owner of the organ', () => {
+    open('meat');
+    lonely();
+    sim.input.dash = sim.input.zap = true;
+    run(0.05);
+    expect(kinds()).not.toContain('dash');
+    expect(kinds()).not.toContain('zap');
+    wear('jet', 'electro');
+    const c = put('bun', 1, 1.8, 0);
+    sim.input.dash = sim.input.zap = true;
+    run(0.05);
+    expect(kinds()).toEqual(expect.arrayContaining(['dash', 'zap']));
+    expect(sim.stamina).toBeLessThan(CELL.stamina);
+    expect(sim.charge).toBeLessThan(0.1);
+    expect(c.mood).toBe('dazed');
+  });
+});
+
+describe('body parts of a cell', () => {
+  it('every one has a neighbour that wears it', () => {
+    for (const k of Object.keys(PARTS) as PartKind[]) if (PARTS[k].cell) expect(ownerOf(k), k).toBeDefined();
+  });
+
+  it('a leader surely drops its part and picking it up unlocks it', () => {
+    open('meat');
+    lonely();
+    sim.setProgress(0.25);
+    put('spark', sim.unit, 1.05 * sim.unit, 0, { leader: true, health: 1 });
+    run(0.05);
+    expect(sim.shards.map((s) => s.part)).toEqual(['electro']);
+    Object.assign(sim.shards[0]!, { x: sim.player.x, z: sim.player.z });
+    run(1);
+    expect(sim.lineage.unlocked).toContain('electro');
+    expect(kinds()).toContain('part');
+  });
+
+  it('a meteorite falls only in the second half of the stage', () => {
+    open('both');
+    sim.immortal = true;
+    sim.setProgress(CELL_WORLD.meteors[0] - 0.02);
+    run(3);
+    expect(kinds()).not.toContain('meteor');
+    sim.setProgress(CELL_WORLD.meteors[0]);
+    run(3);
+    expect(kinds().filter((k) => k === 'meteor').length).toBe(1);
+    expect(sim.shards.some((s) => s.from === 'stone')).toBe(true);
   });
 });
 

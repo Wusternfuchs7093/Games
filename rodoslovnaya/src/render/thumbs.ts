@@ -1,8 +1,9 @@
-import { AmbientLight, Color, DirectionalLight, Mesh, PerspectiveCamera, Scene, Vector2, type WebGLRenderer } from 'three';
+import { AmbientLight, Color, DirectionalLight, Mesh, PerspectiveCamera, Scene, Vector2, type BufferGeometry, type WebGLRenderer } from 'three';
 import { sculpt } from '../body/sculpt';
 import { PART_LIST, type PartKind } from '../config/parts';
+import { CLAY } from '../config/skin';
 import type { Genome } from '../genome/types';
-import { defaultGenome, makePart } from '../genome/genome';
+import { defaultGenome, isPaired, makePart } from '../genome/genome';
 import { Creature, getClay, toGeometry } from './creature';
 
 const FULL: ReadonlySet<PartKind> = new Set(['lightPattern', 'healingSlime', 'chameleon', 'strongTail']);
@@ -11,7 +12,41 @@ const VIEW: Partial<Record<PartKind, [number, number, number]>> = {
   simpleMouth: [0.35, 0.05, 1], predatorJaw: [0.45, 0.15, 1], herbivoreMouth: [0.35, 0.05, 1],
   bigEyes: [0.9, 0.2, 0.9], ramHead: [0.5, 0.8, 0.8], tailFin: [1, 0.1, -0.25], flagellum: [1, 0.3, -0.2],
   strongTail: [1, 0.4, -0.7], whiskers: [0.3, 0.2, 1], fins: [0.5, 0.9, 0.3], gills: [1, 0.05, 0.1],
+  jet: [1, 0.35, -0.5], electro: [1, 0.5, 0.35], poison: [1, 0.6, 0.3], sucker: [0.6, 0.3, 1], spikes: [1, 0.9, 0.25],
 };
+
+/** One part alone (or a small body that wears it), centred, with radius 1. */
+export function partModel(kind: PartKind): BufferGeometry {
+  const geo = portrayed(kind);
+  geo.computeBoundingSphere();
+  const { center, radius } = geo.boundingSphere!;
+  return geo.translate(-center.x, -center.y, -center.z).scale(1 / radius, 1 / radius, 1 / radius);
+}
+
+/** Only the left one of two mirrored copies. */
+function single(geo: BufferGeometry): BufferGeometry {
+  const at = geo.attributes.position!, old = geo.index!, out: number[] = [];
+  for (let i = 0; i < old.count; i += 3) {
+    const t = [old.getX(i), old.getX(i + 1), old.getX(i + 2)];
+    if (t.reduce((s, k) => s + at.getX(k), 0) > 0) out.push(...t);
+  }
+  const g = geo.clone().setIndex(out).toNonIndexed();
+  geo.dispose();
+  return g;
+}
+
+/** Picture or model of one part: a body wears it, but usually only the part is built. */
+function portrayed(kind: PartKind): BufferGeometry {
+  const { g, uid } = wearing(kind), full = FULL.has(kind), geo = toGeometry(sculpt(g, { form: 'water', detail: 'near', ...(full ? {} : { only: uid }) }));
+  return !full && isPaired(g.parts[0]!) ? single(geo) : geo;
+}
+
+function wearing(kind: PartKind): { g: Genome; uid: number } {
+  const g = defaultGenome(), part = makePart(g, kind);
+  Object.assign(g.skin, { pattern: 'plain', base: CLAY[0], accent: CLAY[5] });
+  g.parts = [part];
+  return { g, uid: part.uid };
+}
 
 /** Picture of a whole creature for cards. */
 export function drawPortrait(renderer: WebGLRenderer, genome: Genome, background: number, width = 300, height = 170): HTMLCanvasElement {
@@ -43,7 +78,7 @@ export function drawPortrait(renderer: WebGLRenderer, genome: Genome, background
 }
 
 /** Draws an icon of every part with the game renderer. Must run before the first normal frame. */
-export function drawThumbs(renderer: WebGLRenderer, background: number, width = 176, size = 100): Map<PartKind, HTMLCanvasElement> {
+export function drawThumbs(renderer: WebGLRenderer, background: number, width = 136, size = 136): Map<PartKind, HTMLCanvasElement> {
   const scene = new Scene();
   scene.background = new Color(background);
   const sun = new DirectionalLight(0xfff4e0, 2.6);
@@ -54,13 +89,7 @@ export function drawThumbs(renderer: WebGLRenderer, background: number, width = 
   renderer.setSize(width, size, false);
   const out = new Map<PartKind, HTMLCanvasElement>();
   for (const { kind } of PART_LIST) {
-    const g = defaultGenome();
-    g.skin.pattern = 'plain';
-    g.parts = [];
-    const part = makePart(g, kind);
-    g.parts.push(part);
-    const full = FULL.has(kind);
-    const geo = toGeometry(sculpt(g, { form: 'water', detail: 'near', ...(full ? {} : { only: part.uid }) }));
+    const full = FULL.has(kind), geo = portrayed(kind);
     const mesh = new Mesh(geo, getClay());
     scene.add(mesh);
     geo.computeBoundingSphere();

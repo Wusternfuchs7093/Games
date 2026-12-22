@@ -1,4 +1,4 @@
-import { EFFECTS as E, PART_RULES, type PartKind } from '../config/parts';
+import { EFFECTS as E, PART_RULES, PARTS, type PartKind } from '../config/parts';
 import { clamp } from '../core/math';
 import type { Form, Genome, PartGene } from './types';
 
@@ -17,6 +17,13 @@ export interface Stats {
 }
 
 export const power = (p: PartGene): number => PART_RULES.levelPower[p.level - 1]!;
+
+/** How well the mouth uses food: 1 at the first level. */
+export function mouthPower(g: Genome): number {
+  const m = g.parts.find((p) => PARTS[p.kind].slot === 'mouth');
+  return m ? mouthUse(power(m)) : 1;
+}
+export const mouthUse = (p: number): number => 0.5 + 0.5 * p;
 
 /** Everything the body can do, computed from the genome alone. */
 export function computeStats(g: Genome, form: Form): Stats {

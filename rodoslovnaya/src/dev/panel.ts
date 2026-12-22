@@ -4,7 +4,7 @@ import { ICONS } from '../ui/icons';
 import { DEV, MENU, STAGE_NAMES, T } from '../ui/strings';
 
 export type Jump = { to: 'title' | 'path' | 'intro' | 'editor' } | { to: PlayableStage; size?: number };
-export type Cheat = 'dna' | 'parts' | 'finish' | 'depth';
+export type Cheat = 'dna' | 'parts' | 'finish' | 'depth' | 'meteor' | 'leader';
 
 export interface DevHooks {
   jump(j: Jump): void;
@@ -64,7 +64,7 @@ export class DevPanel {
         ...STAGES.slice(2).map((s) => el('button', { type: 'button', disabled: true, text: `${STAGE_NAMES[s]}: ${MENU.soon}` }))),
       el('h3', { text: DEV.cheats }),
       el('div', {},
-        cheat('dna', DEV.dna), cheat('parts', DEV.parts), cheat('finish', DEV.finish), cheat('depth', DEV.adapt),
+        cheat('dna', DEV.dna), cheat('parts', DEV.parts), cheat('finish', DEV.finish), cheat('meteor', DEV.meteor), cheat('leader', DEV.leader), cheat('depth', DEV.adapt),
         this.button('immortal', DEV.heal, () => { this.immortal = !this.immortal; this.hooks.hold(true); this.draw(); }, this.immortal),
         ...PACES.map((n) => this.button(`pace-${n}`, DEV.speed(n), () => { this.pace = n; this.hooks.hold(true); this.draw(); }, this.pace === n)),
         this.button('hide', DEV.hide, () => { this.toggle(false); this.hooks.hide(); })),

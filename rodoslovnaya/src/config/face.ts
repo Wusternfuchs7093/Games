@@ -11,7 +11,7 @@ export interface MoodPose {
 
 export const MOODS: Record<Mood, MoodPose> = {
   calm: { upper: 46, lower: -50, frown: 0.05, pupil: 1 },
-  happy: { upper: 38, lower: -8, frown: -0.12, pupil: 1.15 },
+  happy: { upper: 38, lower: -20, frown: -0.12, pupil: 1.06 },
   focus: { upper: 34, lower: -36, frown: 0.12, pupil: 1.25 },
   angry: { upper: 22, lower: -30, frown: 0.5, pupil: 0.7 },
   scared: { upper: 78, lower: -72, frown: -0.3, pupil: 0.55 },

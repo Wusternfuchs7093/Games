@@ -17,7 +17,7 @@ export class Orbit {
   }
 
   zoom(k: number): void {
-    this.distance = clamp(this.distance * k, 2.2, 13);
+    this.distance = clamp(this.distance * k, 1.5, 13);
   }
 
   apply(cam: PerspectiveCamera, dt: number, floor: number): void {

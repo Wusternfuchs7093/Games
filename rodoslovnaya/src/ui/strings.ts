@@ -1,5 +1,7 @@
 /** All texts of the game live here. */
-import type { InstinctId, PartCategory, PartKind } from '../config/parts';
+import { EFFECTS as E, type PartCategory, type PartKind } from '../config/parts';
+import { CELL } from '../config/cell';
+import { mouthUse } from '../genome/stats';
 import type { PatternId } from '../config/skin';
 import type { Refusal } from '../editor/session';
 import type { Diet, StageId } from '../stages/stage';
@@ -26,15 +28,24 @@ export const T = {
   place: 'Место',
   around: 'Высота на теле',
   level: 'Уровень',
-  bought: 'есть',
+  bought: 'Стоит на теле',
   thickness: 'Толщина',
   flat: 'Ширина тела',
   wholeBody: 'Всё тело',
   bodyPlace: (i: number, n: number) => `Место ${i} из ${n}`,
   bodyHelp: 'Нажми на тело, чтобы выбрать место',
-  upgrade: (n: number, cost: number) => `До уровня ${n} за ${cost} ДНК`,
-  topLevel: 'Высший уровень',
-  locked: 'Эту часть ещё надо найти',
+  upgrade: 'Улучшить',
+  topLevel: 'Максимум',
+  levelOf: (n: number) => `Уровень ${n} из 3`,
+  nothingToUpgrade: 'Поставь части на тело, и здесь появится, что можно улучшить',
+  count: (n: number, max: number) => `Стоит ${n} из ${max}`,
+  more: 'ещё',
+  notFound: 'Ещё не найдено',
+  ownedBy: (who: string) => `Носит ${who}`,
+  locked: (part: string) => `${part}: ещё не найдено`,
+  lockedAt: (part: string, who: string) => `${part}: добудь у соседа по имени ${who}`,
+  zoomIn: 'Ближе',
+  zoomOut: 'Дальше',
   noMouth: 'Без рта потомок не сможет есть. Поставь рот',
   baseColor: 'Тело',
   accentColor: 'Узор и плавники',
@@ -70,6 +81,7 @@ export const MENU = {
   path: 'Кем станет твой род?',
   kinName: 'Название рода',
   colour: 'Цвет',
+  newborn: 'Твоя первая клетка',
   begin: 'Начать',
   skip: 'Пропустить',
   fullscreen: 'На весь экран',
@@ -77,9 +89,9 @@ export const MENU = {
 } as const;
 
 export const PATHS: Record<Diet, { name: string; info: string }> = {
-  plant: { name: 'Травоядный', info: 'Ест растения. Еды много, но от зубастых придётся убегать.' },
-  meat: { name: 'Хищник', info: 'Ест мясо и охотится. Мясо даёт больше ДНК.' },
-  both: { name: 'Всеядный', info: 'Ест всё подряд, но пользы от каждого куска меньше.' },
+  plant: { name: 'Травоядный', info: 'Ест водоросли. Новые части чаще созревают в них.' },
+  meat: { name: 'Хищник', info: 'Охотится на соседей и забирает их части.' },
+  both: { name: 'Всеядный', info: 'Ест всё, но от каждого куска пользы меньше.' },
 };
 
 export const INTRO_LINES = [
@@ -91,24 +103,29 @@ export const INTRO_LINES = [
 export const CELL_TEXT = {
   grow: 'Рост',
   dash: 'Рывок',
+  zap: 'Разряд',
   mate: 'Позвать пару',
-  mateComing: 'Пара уже плывёт. Держись рядом',
   mateMet: 'Скоро появится потомок',
   go: 'В океан!',
   goHint: 'Клетка выросла. Можно выйти в океан',
-  found: (name: string) => `Найдена часть: ${name}. Позови пару, чтобы поставить её`,
-  sizes: ['Ты самая маленькая в этой луже', 'Ты выросла! Бывшие великаны теперь ростом с тебя', 'Ты выросла! Вода вокруг становится глубже', 'Ты выросла! Слышно, как шумит океан', 'Последний рост: дальше только океан'],
-  noticed: 'За тобой гонятся! Уходи рывком',
-  refuse: { plant: 'Твой рот не ест растения. Ищи мясо', meat: 'Твой рот не ест мясо. Ищи зелень' },
-  death: 'Из яйца вышла новая клетка. Десятая часть ДНК потеряна',
-  hints: {
-    move: 'Веди пальцем: клетка плывёт за ним.',
-    plant: 'Ешь зелёные комочки, чтобы расти.',
-    meat: 'Ешь красные кусочки и кусай тех, кто меньше.',
-    both: 'Ешь зелёные комочки и красные кусочки.',
-    dash: 'Второй палец или кнопка справа дают рывок.',
-    mate: 'Набрал ДНК? Позови пару и измени тело потомка.',
-  },
+  found: (name: string) => `Новая часть: ${name}`,
+  bigger: 'Ты выросла!',
+  leech: 'Прилипала! Крутись, чтобы её сбросить',
+  meteor: 'Падает метеорит!',
+  crit: 'Крит',
+  block: 'Панцирь!',
+  refuse: { plant: 'Твой рот не ест растения', meat: 'Твой рот не ест мясо' },
+  death: 'Новая клетка вышла из яйца. ДНК стало меньше на десятую часть',
+  move: 'Веди пальцем',
+  help: [
+    'Еда жуётся не сразу. Если тебя ударят, кусок выпадет.',
+    'Кусай сзади, сбоку или пока враг кружится: удар сильнее. Укусы подряд тоже усиливаются.',
+    'Красный клин на воде показывает, куда прыгнет охотник. Уйди вбок, он промахнётся и закружится.',
+    'Части тела выпадают из побеждённых соседей, созревают в водорослях и лежат у чужих остатков.',
+    'У соседа с золотым кольцом часть есть точно.',
+    'Сердечко зовёт пару: там ставятся найденные части.',
+    'Рывок и разряд появятся, когда поставишь нужные части.',
+  ],
   grownTitle: 'Клетка выросла',
   grownText: 'Течение несёт её в открытый океан. Тело вытянулось, жгутик стал хвостом, по бокам прорезались плавники.',
   grownStats: { generation: 'Поколений', plants: 'Съедено растений', meat: 'Съедено мяса', wins: 'Побед' },
@@ -128,6 +145,10 @@ export const DEV = {
   heal: 'Бессмертие',
   finish: 'Закончить стадию',
   adapt: 'Глубина 120 м',
+  meteor: 'Метеорит',
+  leader: 'Вожак с частью',
+  onlyCell: 'Это работает только на клетке',
+  allFound: 'Все части уже найдены',
   speed: (n: number) => `Время ×${n}`,
   noGame: 'Сначала начни или загрузи игру',
   noStage: 'Это работает только на самой стадии',
@@ -148,6 +169,8 @@ export const OCEAN_TEXT = {
   menu: 'Пауза',
   pause: 'Пауза',
   resume: 'Играть дальше',
+  how: 'Как играть',
+  gotIt: 'Понятно',
   frames: (n: number) => `Игра шла на ${n} кадрах в секунду`,
   depth: (now: number, limit: number) => `${now} м из ${limit}`,
   metres: (n: number) => `${n} м`,
@@ -160,7 +183,7 @@ export const OCEAN_TEXT = {
   escaped: 'Хищник отстал',
   beaten: 'Ты прогнал хищника: +40 ДНК',
   death: 'Из гнезда вышла новая рыба. Десятая часть ДНК потеряна',
-  hints: [
+  help: [
     'Левый палец ведёт рыбу, правый поворачивает взгляд.',
     'Ползунок справа поднимает и опускает.',
     'Подплыви к еде ртом, чтобы съесть. От хищника спасают рывок и водоросли.',
@@ -169,19 +192,9 @@ export const OCEAN_TEXT = {
   ],
 } as const;
 
-export const MODES = { body: 'Тело', parts: 'Части', paint: 'Цвет' } as const;
+export const MODES = { body: 'Тело', parts: 'Части', upgrade: 'Улучшить', paint: 'Цвет' } as const;
 
-export const CATEGORY_NAMES: Record<PartCategory, string> = { mouth: 'Рты', senses: 'Чувства', move: 'Движение', fight: 'Бой', special: 'Особые' };
-
-export const HINTS: Record<keyof typeof MODES | 'part' | 'test', string> = {
-  body: 'Тяни за нос, хвост или спину. Два пальца меняют толщину.',
-  parts: 'Нажми на часть или вытащи её пальцем на тело.',
-  paint: 'Цвет, рисунок и свечение бесплатны.',
-  part: 'Тяни часть по телу. Унеси её в сторону, чтобы убрать.',
-  test: 'Левый палец ведёт, правый поворачивает камеру.',
-};
-
-export const INSTINCTS: Record<InstinctId, string> = { aggression: 'Агрессия', bond: 'Общение', cunning: 'Хитрость' };
+export const CATEGORY_NAMES: Record<PartCategory, string> = { mouth: 'Рты', move: 'Движение', attack: 'Атака', defence: 'Защита', senses: 'Чувства' };
 
 export const REFUSALS: Record<Refusal, string> = {
   dna: 'Не хватает ДНК',
@@ -193,27 +206,41 @@ export const PATTERN_NAMES: Record<PatternId, string> = {
   plain: 'Гладкий', belly: 'Брюшко', stripes: 'Полосы', spots: 'Пятна', rings: 'Кольца',
 };
 
-export const PART_TEXT: Record<PartKind, { name: string; info: string }> = {
-  simpleMouth: { name: 'Простой рот', info: 'укус 5' },
-  predatorJaw: { name: 'Челюсть хищника', info: 'укус 12' },
-  herbivoreMouth: { name: 'Рот травоядного', info: 'еда из растений +30%' },
-  bigEyes: { name: 'Большие глаза', info: 'обзор +25%' },
-  whiskers: { name: 'Чуткие усы', info: 'видит скрытое на 15 м' },
-  fins: { name: 'Боковые плавники', info: 'на суше лапы' },
-  tailFin: { name: 'Хвостовой плавник', info: 'скорость, на суше хвост' },
-  flagellum: { name: 'Жгутик', info: 'немного скорости' },
-  sail: { name: 'Плавник-парус', info: 'поворот +30%' },
-  gills: { name: 'Жабры', info: 'дыхание в воде' },
-  spikes: { name: 'Шипы', info: 'возврат 20% урона' },
-  ramHead: { name: 'Таранный лоб', info: 'удар в рывке 20' },
-  strongTail: { name: 'Мощный хвост', info: 'скорость +15%' },
-  shell: { name: 'Панцирь', info: 'броня 3, скорость -8%' },
-  inkSac: { name: 'Чернильный мешок', info: 'облако на 4 с' },
-  lightPattern: { name: 'Светоузор', info: 'доверие +20%' },
-  voiceSac: { name: 'Голосовой пузырь', info: 'зов на 40 м' },
-  healingSlime: { name: 'Целебная слизь', info: 'лечение 2/с вне боя' },
-  crest: { name: 'Гребень', info: 'спутники +1' },
-  chameleon: { name: 'Хамелеон', info: 'заметность -30%' },
+export interface PartText {
+  name: string;
+  /** What the part does, in a few words. */
+  info: string;
+  /** What gets better with levels: `of` is told the strength of a level. */
+  gain: { name: string; of(power: number): string }[];
+}
+const n0 = (v: number) => String(Math.round(v));
+const pct = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`;
+
+export const PART_TEXT: Record<PartKind, PartText> = {
+  simpleMouth: { name: 'Простой рот', info: 'Ест всё, но кусает слабо', gain: [{ name: 'Укус', of: (p) => n0(E.simpleMouthBite * p) }, { name: 'Польза еды', of: (p) => pct(mouthUse(p) - 1 || 0) }] },
+  predatorJaw: { name: 'Челюсть хищника', info: 'Сильный укус, ест только мясо', gain: [{ name: 'Укус', of: (p) => n0(E.predatorJawBite * p) }, { name: 'Польза еды', of: (p) => pct(mouthUse(p) - 1 || 0) }] },
+  herbivoreMouth: { name: 'Рот травоядного', info: 'Ест только растения', gain: [{ name: 'Польза еды', of: (p) => pct(mouthUse(p) - 1 || 0) }] },
+  bigEyes: { name: 'Большие глаза', info: 'Видно дальше', gain: [{ name: 'Обзор', of: (p) => pct(E.bigEyesView * p) }] },
+  whiskers: { name: 'Чуткие усы', info: 'Чуют тех, кто прячется', gain: [] },
+  fins: { name: 'Боковые плавники', info: 'Скорость, а на суше лапы', gain: [{ name: 'Скорость', of: (p) => pct(E.finSpeed * p) }] },
+  tailFin: { name: 'Хвостовой плавник', info: 'Много скорости, на суше хвост', gain: [{ name: 'Скорость', of: (p) => pct(E.tailFinSpeed * p) }] },
+  flagellum: { name: 'Жгутик', info: 'Плывёшь быстрее. Рывка не даёт', gain: [{ name: 'Скорость', of: (p) => pct(E.flagellumSpeed * p) }] },
+  jet: { name: 'Ускоритель', info: 'Даёт рывок и запас сил на него', gain: [{ name: 'Рывков подряд', of: (p) => String(Math.floor(CELL.stamina / (CELL.dashCost * (1 - E.jetSaving * (p - 1))))) }] },
+  sail: { name: 'Плавник-парус', info: 'Поворачиваешь быстрее', gain: [{ name: 'Поворот', of: (p) => pct(E.sailTurn * p) }] },
+  gills: { name: 'Жабры', info: 'Дышат в воде', gain: [] },
+  strongTail: { name: 'Мощный хвост', info: 'Мышцы для скорости', gain: [{ name: 'Скорость', of: (p) => pct(E.strongTailSpeed * p) }] },
+  spikes: { name: 'Шипы', info: 'Колют с той стороны, где растут', gain: [{ name: 'Урон', of: (p) => n0(E.spikes * p) }] },
+  sucker: { name: 'Присоска', info: 'Укус лечит тебя', gain: [{ name: 'Лечит от урона', of: (p) => `${n0(E.drain * p * 100)}%` }] },
+  electro: { name: 'Электроорган', info: 'Кнопка «Разряд»: бьёт и оглушает всех вокруг', gain: [{ name: 'Урон', of: (p) => n0(E.zap * p) }] },
+  ramHead: { name: 'Таранный лоб', info: 'Удар на рывке. Заработает позже', gain: [] },
+  poison: { name: 'Ядовитые железы', info: 'Травят тех, кто укусил. Чужой яд не страшен', gain: [{ name: 'Урон в секунду', of: (p) => n0(E.venom * p) }] },
+  shell: { name: 'Панцирь', info: 'Закрывает бока и спину, голова открыта', gain: [{ name: 'Броня', of: (p) => n0(E.shellArmor * p) }] },
+  inkSac: { name: 'Чернильный мешок', info: 'Чернильное облако. Заработает позже', gain: [] },
+  healingSlime: { name: 'Целебная слизь', info: 'Раны сами заживают', gain: [{ name: 'Лечит в секунду', of: (p) => (E.healPerSecond * p).toLocaleString('ru-RU') }] },
+  chameleon: { name: 'Маскировка', info: 'Замри, и тебя почти не видно', gain: [{ name: 'Заметность', of: (p) => pct(-E.chameleonHide * p) }] },
+  lightPattern: { name: 'Светоузор', info: 'Успокаивает: хищники замечают позже', gain: [] },
+  voiceSac: { name: 'Голосовой пузырь', info: 'Громкий зов. Заработает позже', gain: [] },
+  crest: { name: 'Гребень', info: 'Нравится сородичам. Заработает позже', gain: [] },
 };
 
 export const STAT_NAMES = {
