@@ -172,11 +172,8 @@ Extras:
   Marketplace search terms. Offered to build our own "apocalypse" mode on top of the Cities generator (ruined
   towns with loot chests, night hordes, barricades, survivor base) — waiting for an answer.
 
-- **New separate project: "Родословная"** (`rodoslovnaya/`, branch `claude/dreamy-galileo-x5uw2f`): a mobile evolution
-  game (TypeScript, Vite, Three.js). Spec: `rodoslovnaya/SPEC.md`, 9 development stages, stop for the user's answer
-  after each one. The user asked for terms familiar to Spore players, so the spec now uses Клетка / Океан / Существо /
-  Племя / Цивилизация, ДНК, части тела, instincts Агрессия / Общение / Хитрость. Only generic genre words are allowed,
-  no proprietary names. No code yet; development stage 1 (body + editor) is next, waiting for the user's go-ahead.
+- **Separate project "Родословная"** (`rodoslovnaya/`, branch `claude/dreamy-galileo-x5uw2f`): a mobile evolution game.
+  It has its own `rodoslovnaya/CLAUDE.md` (commands, architecture, status) and `rodoslovnaya/SPEC.md`; read those first.
 
 Next:
 - In-game testing and bug fixing with the user (top priority).
